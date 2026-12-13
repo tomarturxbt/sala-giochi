@@ -15,6 +15,7 @@
   const conns = new Map();              // solo hub: id -> connessione
   const heard = new Map();              // solo hub: id -> ultimo messaggio
   let hubConn = null, lastSnap = 0, dirty = false, joinTries = 0, watch = null, bcast = null;
+  let sigOk = false, lastErr = '';      // stato del collegamento al server (per i messaggi)
   const ph = new Set(), ch = new Set();
   let snap = Object.freeze([]), connected = true;
 
@@ -34,7 +35,7 @@
     conns.forEach(c => { try { c.close(); } catch(_) {} }); conns.clear(); heard.clear();
     if(hubConn){ try { hubConn.close(); } catch(_) {} hubConn = null; }
     if(peer){ try { peer.destroy(); } catch(_) {} peer = null; }
-    role = null; code = null; myId = 'local-' + rnd(); members = new Map(); joinTries = 0;
+    role = null; code = null; myId = 'local-' + rnd(); members = new Map(); joinTries = 0; sigOk = false; lastErr = ''; lastSnap = 0;
     setConn(true); rebuild();
   }
 
@@ -77,8 +78,9 @@
     code = c; role = 'guest';
     const p = new window.Peer(undefined, OPTS);
     peer = p;
-    p.on('open', id => { if(peer !== p) return; myId = id; members = new Map(); rebuild(); connect(); });
-    p.on('error', e => { if(e && e.type === 'peer-unavailable') { /* stanza non ancora pronta o inesistente: si riprova */ } });
+    p.on('open', id => { if(peer !== p) return; sigOk = true; myId = id; members = new Map(); rebuild(); connect(); });
+    // 'peer-unavailable' = la stanza non risponde (chi l'ha creata ha chiuso o messo in pausa la pagina): si riprova
+    p.on('error', e => { lastErr = (e && e.type) || 'error'; });
     p.on('disconnected', () => { if(peer === p && !p.destroyed) setTimeout(() => { try { if(peer === p && !p.destroyed) p.reconnect(); } catch(_) {} }, 1000); });
     watch = setInterval(() => {
       if(peer !== p) return;
@@ -87,7 +89,8 @@
       if(lastSnap && now - lastSnap > 4000){                          // l'host non risponde
         members = new Map(); rebuild(); setConn(false);
       }
-      if((!hubConn || !hubConn.open || now - lastSnap > 4000) && p.open && joinTries < 40 && now - (connect.t || 0) > 2500) connect();
+      if(!p.open && p.disconnected && !p.destroyed){ try { p.reconnect(); } catch(_) {} }
+      if((!hubConn || !hubConn.open || now - lastSnap > 4000) && p.open && joinTries < 200 && now - (connect.t || 0) > 2500) connect();
     }, 1000);
   }
   function connect(){
@@ -116,11 +119,18 @@
     connected(){ return connected; },
     emit(){ return Promise.resolve(); }, on(){ return () => {}; },
     sgHost, sgJoin, sgLeave: reset,
+    sgStatus(){ return { sig: sigOk || role === 'hub', err: lastErr, hub: !!(hubConn && hubConn.open) || role === 'hub' }; },
     sgDebug(){ return { role, code, myId, hubOpen: !!(hubConn && hubConn.open), lastSnapAgo: Date.now() - lastSnap, joinTries, peerOpen: !!(peer && peer.open), peerDisc: !!(peer && peer.disconnected), conns: conns.size, members: members.size }; },
     sgDebugDrop(ms){ dropUntil = Date.now() + ms; if(hubConn){ try { hubConn.close(); } catch(_) {} hubConn = null; } },
     get sgCode(){ return code; }, get sgRole(){ return role; }
   };
   window.claude = { use: n => Promise.resolve(n === 'room' ? room : null) };
-  addEventListener('pagehide', () => { if(peer){ try { peer.destroy(); } catch(_) {} } });
+  // tornando sulla pagina (dopo aver cambiato app o riacceso lo schermo) la stanza si riapre subito
+  document.addEventListener('visibilitychange', () => {
+    if(document.hidden || !peer || peer.destroyed) return;
+    if(peer.disconnected){ try { peer.reconnect(); } catch(_) {} }
+    if(role === 'guest' && (!hubConn || !hubConn.open)) setTimeout(connect, 300);
+  });
+  addEventListener('pagehide', e => { if(peer && !e.persisted){ try { peer.destroy(); } catch(_) {} } });
   rebuild();
 })();

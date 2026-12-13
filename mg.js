@@ -708,7 +708,22 @@ function cur(){
   if(hs){ S.seen = now; return hs; }
   // nella versione con link non si distingue "l'host è uscito" da "ho perso il segnale": si aspetta di più
   if(S.seen && now - S.seen > (room && room.sgRole ? 25000 : 8000)) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza è uscito, quindi la partita è terminata.');
-  if(!S.seen && now - S.t > 7000){ const c = S.code; leave(); show('home'); err(`Stanza ${c} non trovata. Controlla il codice o chiedi a chi l'ha creata di tenere il gioco aperto.`); return null; }
+  // versione con link: si riprova fino a 1 minuto (chi ha creato la stanza potrebbe avere cambiato app un momento)
+  const web = !!(room && room.sgStatus), st = web ? room.sgStatus() : null;
+  if(!S.seen && web){
+    const secs = Math.round((now - S.t)/1000);
+    $('mg-rgame').textContent = 'Collegamento alla stanza…';
+    $('mg-rmode').textContent = !st.sig ? `Mi collego al server… (${secs} s)`
+      : st.err === 'peer-unavailable' ? `La stanza ${S.code} non risponde ancora: chi l'ha creata deve tenere il gioco aperto sullo schermo. Riprovo… (${secs} s)`
+      : `Cerco la stanza ${S.code}… (${secs} s)`;
+    $('mg-cols').innerHTML = ''; $('mg-plist').innerHTML = ''; $('mg-ready').disabled = true; $('mg-rstat').textContent = ''; roomKey = '';
+  }
+  if(!S.seen && now - S.t > (web ? 60000 : 7000)){
+    const c = S.code; leave(); show('home');
+    err(web && !st.sig ? 'Non riesco a raggiungere il server di collegamento: controlla la connessione internet (meglio il Wi-Fi) e riprova.'
+      : `Stanza ${c} non trovata. Controlla il codice, e chi l'ha creata deve avere il gioco aperto sullo schermo del telefono.`);
+    return null;
+  }
   return S.seen ? V : null;
 }
 function die(t, d){ fatal = true; $('mg-ft').textContent = t; $('mg-fd').textContent = d; leave(); show('fatal'); return null; }

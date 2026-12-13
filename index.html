@@ -729,7 +729,7 @@ button.btn{cursor:pointer}
     if(!room){ mStatus.textContent = 'Collegamento…'; return; }
     if(!inRoom) mStatus.textContent = 'Crea una partita e manda il link a un amico, oppure entra con il suo codice.';
     else if(mode === 'online' || withP) mStatus.textContent = 'Avversario trovato! Si parte…';
-    else if(room.sgRole === 'guest' && Date.now() - aloneSince > 9000) mStatus.textContent = 'Stanza non trovata: controlla il codice, oppure chi l\'ha creata deve tenere il gioco aperto.';
+    else if(room.sgRole === 'guest' && Date.now() - aloneSince > 6000) mStatus.textContent = `La stanza ${mCode} non risponde ancora: chi l'ha creata deve tenere il gioco aperto sullo schermo. Riprovo…`;
     else mStatus.textContent = room.sgRole === 'hub' ? 'In attesa dell\'avversario: mandagli il link o il codice.' : 'Collegamento alla stanza…';
   }
   async function mCreate(){
