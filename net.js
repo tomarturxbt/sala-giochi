@@ -1,21 +1,30 @@
 // Sala giochi: collegamento tra telefoni per la versione con link (fuori da claude.ai).
-// Imita il sistema "room" di Claude: chi crea la stanza fa da centro (hub) e rimbalza
-// a tutti lo stato di tutti. Il collegamento è diretto tra telefoni (WebRTC via PeerJS).
+// I telefoni NON si collegano direttamente tra loro (molte reti mobili lo bloccano):
+// ognuno parla con un server ripetitore gratuito (MQTT via WebSocket sicuro), che funziona
+// su qualsiasi rete, come una chat. Chi crea la stanza fa da centro (host): raccoglie i
+// tasti di tutti e rimanda a tutti lo stato. Si usano due server diversi per sicurezza.
 (() => {
   'use strict';
   window.SG_WEB = true;
+  const VERSION = 5;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-  const OPTS = LOCAL ? { host: '127.0.0.1', port: 9000, path: '/', secure: false, config: { iceServers: [] } } : { debug: 0 };
-  const PREFIX = 'salagiochi-';
+  const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
+    : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  const ROOT = 'salagiochi-tx7/v1/';
+  const T = (code, k) => ROOT + code + '/' + k;
   const rnd = () => Math.random().toString(36).slice(2, 10);
+  const OPT = { clean: true, keepalive: 20, reconnectPeriod: 2000, connectTimeout: 7000, protocolVersion: 4 };
 
-  let peer = null, role = null, code = null, myId = 'local-' + rnd();
-  let pres = {};                        // la mia presenza
-  let members = new Map();              // id -> presenza (me compreso)
-  const conns = new Map();              // solo hub: id -> connessione
-  const heard = new Map();              // solo hub: id -> ultimo messaggio
-  let hubConn = null, lastSnap = 0, dirty = false, joinTries = 0, watch = null, bcast = null;
-  let sigOk = false, lastErr = '';      // stato del collegamento al server (per i messaggi)
+  const myId = 'p' + rnd();            // identità di questo telefono finché la pagina resta aperta
+  let role = null, code = null;
+  let pres = {};                       // la mia presenza
+  let members = new Map();             // id -> presenza (me compreso)
+  let clients = [];                    // collegamenti ai server (host)
+  const heard = new Map();             // solo host: id -> ultimo segnale
+  let dirty = false, lastB = 0, watch = null, bcast = null, info = null;
+  let gc = null, gIdx = 0, gT0 = 0, found = false, lastSnap = 0, sigOk = false, lastErr = '', dropUntil = 0;
+  let pingT = 0, rtt = 0, closed = false;                // ritardo misurato andata e ritorno (ms)
+  const echo = new Map();              // solo host: id -> ultimo ping da rimandare
   const ph = new Set(), ch = new Set();
   let snap = Object.freeze([]), connected = true;
 
@@ -27,90 +36,126 @@
     ph.forEach(h => { try { h(change); } catch(e) { console.error(e); } });
   }
   function setConn(c){ if(c === connected) return; connected = c; ch.forEach(h => { try { h(c); } catch(_) {} }); }
-  let dropUntil = 0;   // solo per i test: simula una perdita di segnale
-  const safeSend = (c, m) => { if(Date.now() < dropUntil) return; try { if(c && c.open) c.send(m); } catch(_) {} };
+  const parse = buf => { try { const s = buf.toString(); return s ? JSON.parse(s) : null; } catch(_) { return null; } };
+  const pub = (c, topic, obj, opts) => { if(Date.now() < dropUntil) return; try { if(c && c.connected) c.publish(topic, typeof obj === 'string' ? obj : JSON.stringify(obj), opts || { qos: 0 }); } catch(_) {} };
+  const mk = (url, extra) => window.mqtt.connect(url, Object.assign({ clientId: 'sg_' + myId + '_' + rnd().slice(0, 4) }, OPT, extra || {}));
 
   function reset(){
-    clearInterval(watch); clearInterval(bcast); watch = bcast = null;
-    conns.forEach(c => { try { c.close(); } catch(_) {} }); conns.clear(); heard.clear();
-    if(hubConn){ try { hubConn.close(); } catch(_) {} hubConn = null; }
-    if(peer){ try { peer.destroy(); } catch(_) {} peer = null; }
-    role = null; code = null; myId = 'local-' + rnd(); members = new Map(); joinTries = 0; sigOk = false; lastErr = ''; lastSnap = 0;
+    clearInterval(watch); clearInterval(bcast); clearInterval(info); watch = bcast = info = null;
+    const old = clients; clients = [];
+    if(role === 'hub' && code) old.forEach(e => pub(e.c, T(code, 'i'), '', { qos: 0, retain: true }));   // la stanza chiude
+    old.forEach(e => { try { e.c.end(false); } catch(_) {} setTimeout(() => { try { e.c.end(true); } catch(_) {} }, 500); });
+    if(gc){ try { gc.end(true); } catch(_) {} gc = null; }
+    role = null; code = null; members = new Map(); heard.clear(); echo.clear(); found = false; lastSnap = 0; sigOk = false; lastErr = ''; rtt = 0; pingT = 0; closed = false;
     setConn(true); rebuild();
   }
 
-  // ---------- chi crea la stanza (hub) ----------
+  // ---------- chi crea la stanza (host) ----------
   function sgHost(c){
     reset();
+    if(!window.mqtt) return Promise.reject('nolib');
+    role = 'hub'; code = c; members = new Map(); rebuild();
     return new Promise((resolve, reject) => {
-      if(!window.Peer) return reject('nolib');
-      const p = new window.Peer(PREFIX + c, OPTS);
-      let opened = false;
-      p.on('open', id => { opened = true; peer = p; role = 'hub'; code = c; myId = id; members = new Map(); rebuild(); startHub(); resolve(id); });
-      p.on('error', e => { if(!opened){ try { p.destroy(); } catch(_) {} reject(e && e.type === 'unavailable-id' ? 'taken' : 'net'); } });
-      p.on('disconnected', () => { if(peer === p && !p.destroyed) setTimeout(() => { try { if(peer === p && !p.destroyed) p.reconnect(); } catch(_) {} }, 1000); });
-      p.on('connection', conn => {
-        conn.on('open', () => { conns.set(conn.peer, conn); heard.set(conn.peer, Date.now()); dirty = true; });
-        conn.on('data', d => { if(!d || typeof d !== 'object') return; heard.set(conn.peer, Date.now()); if(d.t === 'p' && d.p && typeof d.p === 'object'){ members.set(conn.peer, d.p); dirty = true; } });
-        conn.on('close', () => { if(conns.get(conn.peer) === conn){ conns.delete(conn.peer); } });
-        conn.on('error', () => {});
+      let done = false;
+      const announce = e => pub(e.c, T(c, 'i'), { ts: Date.now(), v: VERSION }, { qos: 0, retain: true });
+      BROKERS.forEach(url => {
+        // se l'host sparisce all'improvviso, il server cancella da solo l'annuncio della stanza
+        const e = { url, c: mk(url, { will: { topic: T(c, 'i'), payload: '', qos: 0, retain: true } }) };
+        clients.push(e);
+        e.c.on('connect', () => {
+          if(role !== 'hub' || code !== c) return;
+          e.c.subscribe(T(c, 'u/+'));
+          announce(e); dirty = true;
+          if(!done){ done = true; startHub(); resolve(); }
+        });
+        e.c.on('message', (topic, buf) => {
+          if(Date.now() < dropUntil) return;
+          const id = topic.slice(T(c, 'u/').length); if(!id || id === myId) return;
+          const d = parse(buf); if(!d || typeof d !== 'object') return;
+          heard.set(id, Date.now());
+          if(typeof d.pt === 'number'){ echo.set(id, d.pt); dirty = true; }
+          if(d.p && typeof d.p === 'object'){ members.set(id, d.p); dirty = true; }
+        });
+        e.c.on('error', () => {});
       });
-      setTimeout(() => { if(!opened){ try { p.destroy(); } catch(_) {} reject('net'); } }, 12000);
+      info = setInterval(() => clients.forEach(announce), 15000);
+      setTimeout(() => { if(!done){ reset(); reject('net'); } }, 15000);
     });
   }
   function startHub(){
-    // rimbalza lo stato di tutti circa 30 volte al secondo
+    // rimanda a tutti lo stato di tutti circa 20 volte al secondo (e almeno 1 volta al secondo)
     bcast = setInterval(() => {
       const now = Date.now();
-      for(const [id, t] of heard) if(now - t > 4500){ heard.delete(id); members.delete(id); const c = conns.get(id); if(c){ try { c.close(); } catch(_) {} conns.delete(id); } dirty = true; }
-      if(!dirty) return; dirty = false;
+      for(const [id, t] of heard) if(now - t > 5000){ heard.delete(id); members.delete(id); dirty = true; }
+      if(!dirty && now - lastB < 1000) return;
+      const changed = dirty; dirty = false; lastB = now;
       members.set(myId, pres);
-      const msg = { t: 's', m: Object.fromEntries(members) };
-      conns.forEach(c => safeSend(c, msg));
-      rebuild();
-    }, 33);
+      const msg = JSON.stringify({ m: Object.fromEntries(members), e: Object.fromEntries(echo) }); echo.clear();
+      clients.forEach(e => pub(e.c, T(code, 's'), msg));
+      if(changed) rebuild();
+    }, 50);
   }
 
   // ---------- chi entra con il codice ----------
   function sgJoin(c){
     reset();
-    if(!window.Peer) return;
-    code = c; role = 'guest';
-    const p = new window.Peer(undefined, OPTS);
-    peer = p;
-    p.on('open', id => { if(peer !== p) return; sigOk = true; myId = id; members = new Map(); rebuild(); connect(); });
-    // 'peer-unavailable' = la stanza non risponde (chi l'ha creata ha chiuso o messo in pausa la pagina): si riprova
-    p.on('error', e => { lastErr = (e && e.type) || 'error'; });
-    p.on('disconnected', () => { if(peer === p && !p.destroyed) setTimeout(() => { try { if(peer === p && !p.destroyed) p.reconnect(); } catch(_) {} }, 1000); });
+    if(!window.mqtt) return;
+    role = 'guest'; code = c; members = new Map(); rebuild();
+    gIdx = 0; tryBroker();
     watch = setInterval(() => {
-      if(peer !== p) return;
+      if(role !== 'guest') return;
       const now = Date.now();
-      safeSend(hubConn, { t: 'p', p: pres });                       // battito: "ci sono ancora"
-      if(lastSnap && now - lastSnap > 4000){                          // l'host non risponde
-        members = new Map(); rebuild(); setConn(false);
-      }
-      if(!p.open && p.disconnected && !p.destroyed){ try { p.reconnect(); } catch(_) {} }
-      if((!hubConn || !hubConn.open || now - lastSnap > 4000) && p.open && joinTries < 200 && now - (connect.t || 0) > 2500) connect();
+      pingT = Date.now(); if(role === 'guest' && gc) pub(gc, T(code, 'u/' + myId), { p: pres, pt: pingT });   // battito + misura del ritardo
+      if(lastSnap && now - lastSnap > 4000){ members = new Map(); rebuild(); setConn(false); }
+      // stanza non trovata su questo server dopo qualche secondo: si prova l'altro server
+      if(!found && now - gT0 > 6000){ gIdx++; tryBroker(); }
+      // il server in uso non porta più notizie dall'host da 7 secondi: si passa all'altro server
+      else if(found && !closed && lastSnap && now - lastSnap > 6000 && now - gT0 > 6000){ gIdx++; tryBroker(); }
     }, 1000);
   }
-  function connect(){
-    if(!peer || role !== 'guest' || Date.now() < dropUntil) return;
-    connect.t = Date.now(); joinTries++;
-    const conn = peer.connect(PREFIX + code, { reliable: true });
-    conn.on('open', () => { if(hubConn && hubConn !== conn){ try { hubConn.close(); } catch(_) {} } hubConn = conn; joinTries = 0; safeSend(conn, { t: 'p', p: pres }); setConn(true); });
-    conn.on('data', d => { if(Date.now() < dropUntil) return; if(!d || d.t !== 's' || typeof d.m !== 'object') return; lastSnap = Date.now(); members = new Map(Object.entries(d.m)); rebuild(); });
-    conn.on('close', () => { if(hubConn === conn) hubConn = null; });
-    conn.on('error', () => {});
+  function tryBroker(){
+    if(gc){ try { gc.end(true); } catch(_) {} }
+    const url = BROKERS[gIdx % BROKERS.length], c = code;
+    gT0 = Date.now(); found = false; closed = false;
+    const cl = mk(url); gc = cl;
+    cl.on('connect', () => { if(gc !== cl) return; sigOk = true; if(!found) lastErr = 'peer-unavailable'; cl.subscribe([T(c, 'i'), T(c, 's')]); sendUp(); });
+    cl.on('message', (topic, buf) => {
+      if(gc !== cl || Date.now() < dropUntil) return;
+      // annuncio della stanza: vuoto = l'host ha chiuso la stanza (o è sparito e il server l'ha cancellata)
+      if(topic === T(c, 'i')){ const d = parse(buf); if(d && d.ts){ found = true; lastErr = ''; closed = false; } else if(found){ closed = true; members = new Map(); rebuild(); } return; }
+      const d = parse(buf); if(!d || typeof d.m !== 'object') return;
+      found = true; lastErr = ''; lastSnap = Date.now();
+      if(d.e && d.e[myId] === pingT && pingT){ const r = Date.now() - pingT; rtt = rtt ? rtt*.7 + r*.3 : r; pingT = 0; }
+      members = new Map(Object.entries(d.m)); rebuild(); setConn(true);
+    });
+    cl.on('error', () => { if(!sigOk) lastErr = 'server'; });
+    cl.on('offline', () => { if(gc === cl && !sigOk) lastErr = 'server'; });
+  }
+  function sendUp(){ if(role === 'guest' && gc) pub(gc, T(code, 'u/' + myId), { p: pres }); }
+
+  // ---------- prova di collegamento (messaggio nella schermata iniziale) ----------
+  function sgProbe(){
+    if(!window.mqtt) return Promise.resolve({ ok: false });
+    return new Promise(resolve => {
+      let left = BROKERS.length, done = false;
+      BROKERS.forEach((url, i) => {
+        const t0 = Date.now(), c = mk(url, { reconnectPeriod: 0, connectTimeout: 6000 });
+        let fired = false;
+        const fin = ok => { if(fired) return; fired = true; try { c.end(true); } catch(_) {} if(done) return;
+          if(ok){ done = true; resolve({ ok: true, ms: Date.now() - t0, server: i }); } else if(--left === 0){ done = true; resolve({ ok: false }); } };
+        c.on('connect', () => fin(true)); c.on('error', () => fin(false)); c.on('close', () => fin(false));
+      });
+    });
   }
 
-  // ---------- interfaccia uguale a quella di Claude ----------
+  // ---------- stessa interfaccia del sistema di Claude ----------
   const room = {
     presence(patch){
       const n = { ...pres };
       for(const k in patch){ if(patch[k] === null) delete n[k]; else n[k] = patch[k]; }
       pres = n;
       if(role === 'hub'){ members.set(myId, pres); dirty = true; }
-      else { if(role === 'guest') safeSend(hubConn, { t: 'p', p: pres }); rebuild(); }
+      else { sendUp(); rebuild(); }
       return Promise.resolve();
     },
     peers(){ return snap; },
@@ -118,19 +163,14 @@
     onConnection(h){ ch.add(h); setTimeout(() => h(connected), 0); return () => ch.delete(h); },
     connected(){ return connected; },
     emit(){ return Promise.resolve(); }, on(){ return () => {}; },
-    sgHost, sgJoin, sgLeave: reset,
-    sgStatus(){ return { sig: sigOk || role === 'hub', err: lastErr, hub: !!(hubConn && hubConn.open) || role === 'hub' }; },
-    sgDebug(){ return { role, code, myId, hubOpen: !!(hubConn && hubConn.open), lastSnapAgo: Date.now() - lastSnap, joinTries, peerOpen: !!(peer && peer.open), peerDisc: !!(peer && peer.disconnected), conns: conns.size, members: members.size }; },
-    sgDebugDrop(ms){ dropUntil = Date.now() + ms; if(hubConn){ try { hubConn.close(); } catch(_) {} hubConn = null; } },
-    get sgCode(){ return code; }, get sgRole(){ return role; }
+    sgHost, sgJoin, sgLeave: reset, sgProbe,
+    sgStatus(){ return { sig: sigOk || role === 'hub', err: lastErr, hub: found || role === 'hub', closed }; },
+    sgDebug(){ return { role, code, myId, found, sigOk, lastErr, lastSnapAgo: lastSnap ? Date.now() - lastSnap : null, broker: role === 'guest' ? BROKERS[gIdx % BROKERS.length] : clients.filter(e => e.c.connected).map(e => e.url), members: members.size }; },
+    sgDebugDrop(ms){ dropUntil = Date.now() + ms; },
+    get sgCode(){ return code; }, get sgRole(){ return role; }, get sgRtt(){ return role === 'guest' ? rtt : 0; }
   };
   window.claude = { use: n => Promise.resolve(n === 'room' ? room : null) };
-  // tornando sulla pagina (dopo aver cambiato app o riacceso lo schermo) la stanza si riapre subito
-  document.addEventListener('visibilitychange', () => {
-    if(document.hidden || !peer || peer.destroyed) return;
-    if(peer.disconnected){ try { peer.reconnect(); } catch(_) {} }
-    if(role === 'guest' && (!hubConn || !hubConn.open)) setTimeout(connect, 300);
-  });
-  addEventListener('pagehide', e => { if(peer && !e.persisted){ try { peer.destroy(); } catch(_) {} } });
+  addEventListener('pagehide', e => { if(!e.persisted && role === 'hub') clients.forEach(x => pub(x.c, T(code, 'i'), '', { qos: 0, retain: true })); });
+  addEventListener('DOMContentLoaded', () => { const f = document.querySelector('footer .wrap span'); if(f) f.textContent += ` · versione ${VERSION}`; });
   rebuild();
 })();

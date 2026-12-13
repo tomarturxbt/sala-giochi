@@ -4,4 +4,8 @@ Videogiochi da giocare con gli amici dal telefono, semplicemente aprendo il link
 https://tomarturxbt.github.io/sala-giochi/
 
 Multiplayer: Memory, Micro Speed Racers, Space Pong, Stop the Timer, Semaforo, Tuffo dei maialini, Bacchette.
-Il collegamento tra telefoni è diretto (WebRTC tramite PeerJS): chi crea la stanza fa da host.
+
+Come si collegano i telefoni: chi crea la stanza fa da host. Tutti i telefoni parlano con un server
+ripetitore pubblico e gratuito (MQTT su WebSocket sicuro: broker.emqx.io, con broker.hivemq.com di
+riserva), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
+I messaggi passano da server pubblici: non inserire dati personali nei nomi.

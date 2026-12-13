@@ -203,6 +203,7 @@ button.btn{cursor:pointer}
       <p id="m-status">Collegamento alla sala…</p>
       <div id="m-wait" hidden><div class="dots"><span></span><span></span><span></span></div><p id="m-count"></p></div>
       <p id="m-conn" hidden>Connessione in corso…</p>
+      <p id="m-net" hidden style="margin:0;font-size:15px;opacity:.85"></p>
       <div id="m-room" hidden style="display:grid;gap:6px">
         <span>Codice stanza</span><div class="mcode" id="m-rcode"></div><small class="mlink" id="m-link"></small>
         <div class="row" style="margin-top:6px"><button class="btn b2" type="button" id="m-copy">Copia link</button></div>
@@ -309,6 +310,9 @@ button.btn{cursor:pointer}
       <button class="btn b1" type="button" id="mg-join">Entra</button>
       <p class="err" id="mg-err" hidden></p>
     </div>
+    <div class="mgp" id="mg-netbox" hidden>
+      <p id="mg-net"></p>
+    </div>
   </div>
 
   <div class="mgbox" id="mg-room" hidden>
@@ -358,8 +362,8 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="peerjs.min.js"></script>
-<script src="net.js"></script>
+<script src="mqtt.min.js?v=5"></script>
+<script src="net.js?v=5"></script>
 <script>
 {
   // ===== Catalogo giochi =====
@@ -598,7 +602,8 @@ button.btn{cursor:pointer}
     if(mode === 'online'){
       const op = get(partner);
       if(!op){
-        if(!goneTimer && !(game && game.over)) goneTimer = setTimeout(() => { if(!room.peers().some(p => p.peer === partner)) left(); }, window.SG_WEB ? 15000 : 4000);
+        const shut = room.sgStatus && room.sgStatus().closed;
+        if(!goneTimer && !(game && game.over)) goneTimer = setTimeout(() => { if(!room.peers().some(p => p.peer === partner)) left(); }, window.SG_WEB && !shut ? 15000 : shut ? 1500 : 4000);
       } else { clearTimeout(goneTimer); goneTimer = null; }
       const g = op && op.presence.g;
       if(isHost){
@@ -758,7 +763,7 @@ button.btn{cursor:pointer}
   }
 
   VIEWS.memory = {
-    open(){ if(WEB){ mCode = null; render(); } else if(room) queue(); else render(); },
+    open(){ if(WEB){ mCode = null; render(); setTimeout(() => window.SG_probe && window.SG_probe($('m-net')), 300); } else if(room) queue(); else render(); },
     close(){ unqueue(); if(WEB && room && room.sgLeave){ room.sgLeave(); mCode = null; } }
   };
 
@@ -776,6 +781,6 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="mg.js"></script>
+<script src="mg.js?v=5"></script>
 </body>
 </html>
