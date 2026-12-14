@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sala giochi</title>
+<title>Sala Giochi</title>
 <meta name="claude:search" content="Un portale di videogiochi in stile sala giochi: si entra e si sceglie un gioco da due sezioni, Single player e Multiplayer. Ogni gioco ha una copertina illustrata e si apre a schermo dentro il sito. Ricorda un arcade o un catalogo di giochi browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
@@ -34,7 +34,7 @@ nav a:hover,nav a.on{background:var(--sun);color:var(--deep)}
 </style>
 <header>
   <div class="wrap">
-    <a class="logo" href="#home"><i></i>Sala giochi</a>
+    <a class="logo" href="#home"><i></i>Sala Giochi</a>
     <nav>
       <a href="#single">Single player</a>
       <a href="#multi">Multiplayer</a>
@@ -60,7 +60,7 @@ nav a:hover,nav a.on{background:var(--sun);color:var(--deep)}
   <div class="wrap">
     <div>
       <h1>Scegli il gioco e premi start</h1>
-      <p>Tutti i nostri videogiochi in un posto solo. Gioca da solo contro il punteggio, oppure sfida gli amici nella sala multiplayer.</p>
+      <p>Tutti i nostri videogiochi in un posto solo. Sfida gli amici nella sala multiplayer, dal telefono, con un semplice link.</p>
       <div class="cta">
         <a class="btn b1" href="#single">Gioca da solo</a>
         <a class="btn b2" href="#multi">Gioca con gli amici</a>
@@ -108,14 +108,11 @@ nav a:hover,nav a.on{background:var(--sun);color:var(--deep)}
 .meta span{font-size:13px;font-weight:500;padding:3px 10px;border-radius:999px;border:2px solid currentColor;opacity:.8}
 .meta .soon{background:var(--red);color:#fff;border-color:var(--red);opacity:1}
 .meta .live{background:#2e9e5b;color:#fff;border-color:#2e9e5b;opacity:1}
-.empty{border:3px dashed #55556a;border-radius:18px;display:grid;place-items:center;text-align:center;padding:32px;min-height:260px;color:#b9b9cc}
-.empty b{font-family:Bungee,sans-serif;font-size:44px;color:var(--sun);display:block;line-height:1}
-.sample{font-size:13px;opacity:.7;margin-top:18px}
 </style>
 <section class="sec" id="single">
   <div class="wrap">
     <div class="head">
-      <div><span class="tag">1 giocatore</span><h2>Single player</h2><p>Giochi da affrontare da soli: batti il tuo record e risali la classifica.</p></div>
+      <div><span class="tag">1 giocatore</span><h2>Single player</h2><p>Giochi da affrontare da soli. Sono in preparazione: presto si potranno giocare qui.</p></div>
     </div>
     <div class="grid" id="g-single"></div>
   </div>
@@ -136,7 +133,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
 footer b{font-family:Bungee,sans-serif;font-size:18px;font-weight:400}
 </style>
 <footer>
-  <div class="wrap"><b>Sala giochi</b><span>Giochi fatti in casa, un livello alla volta.</span></div>
+  <div class="wrap"><b>Sala Giochi</b><span>Giochi fatti in casa, un livello alla volta.</span></div>
 </footer>
 
 <style>
@@ -179,8 +176,9 @@ button.btn{cursor:pointer}
 #m-p0 .s{color:var(--sun)}#m-p1 .s{color:#4fc3f7}
 #m-p0.turn{border-color:var(--sun)}#m-p1.turn{border-color:#4fc3f7}
 #m-turn{font-family:Bungee,sans-serif;font-size:clamp(20px,3.5vw,28px);text-align:center;margin:0}
-#m-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(6px,1.2vw,12px)}
+#m-board{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:clamp(6px,1.2vw,12px);margin:0 auto;width:100%}
 @media(max-width:620px){#m-board{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (orientation:landscape) and (max-height:500px){#m-board{grid-template-columns:repeat(16,minmax(0,1fr));gap:5px}#v-memory .mwrap{padding-top:8px;gap:8px}.pl{padding:6px 12px}.pl .s{font-size:22px}#m-turn{font-size:18px}}
 .tile{aspect-ratio:3/4;border:0;padding:0;background:none;cursor:pointer;perspective:600px;position:relative}
 .tile span{position:absolute;inset:0;border-radius:10px;backface-visibility:hidden;transition:transform .35s}
 .back{background:var(--deep) radial-gradient(circle,var(--sun) 0 18%,transparent 19%);border:3px solid #fff8ee}
@@ -199,7 +197,7 @@ button.btn{cursor:pointer}
   <div class="mwrap">
     <div class="panel" id="m-lobby">
       <h2>Memory 1 contro 1</h2>
-      <label>Il tuo nome<input id="m-nick" maxlength="24" autocomplete="nickname"></label>
+      <label>Il tuo nome<input id="m-nick" maxlength="16" autocomplete="nickname"></label>
       <p id="m-status">Collegamento alla sala…</p>
       <div id="m-wait" hidden><div class="dots"><span></span><span></span><span></span></div><p id="m-count"></p></div>
       <p id="m-conn" hidden>Connessione in corso…</p>
@@ -232,7 +230,7 @@ button.btn{cursor:pointer}
       <h2 id="m-end-t"></h2>
       <div class="row">
         <button class="btn b1" type="button" id="m-again">Nuova partita</button>
-        <button class="btn dark" type="button" data-exit>Torna alla sala</button>
+        <button class="btn dark" type="button" data-exit>Torna alla Sala Giochi</button>
       </div>
     </div>
   </div>
@@ -362,9 +360,32 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="mqtt.min.js?v=5"></script>
-<script src="net.js?v=5"></script>
+<style>
+.confirm{position:fixed;inset:0;z-index:60;background:rgba(13,13,22,.78);display:grid;place-items:center;padding:16px}
+.confirm .panel{justify-items:center;text-align:center;max-width:480px;color:#fff8ee}
+.confirm p{margin:0}
+</style>
+<div class="confirm" id="sg-confirm" hidden role="alertdialog" aria-modal="true" aria-labelledby="sg-cf-t">
+  <div class="panel">
+    <h2 id="sg-cf-t">Vuoi uscire dalla partita?</h2>
+    <p id="sg-cf-d"></p>
+    <div class="row"><button class="btn b1" type="button" id="sg-cf-stay">Resta</button><button class="btn dark" type="button" id="sg-cf-go">Esci</button></div>
+  </div>
+</div>
+
+<script src="mqtt.min.js?v=6"></script>
+<script src="net.js?v=6"></script>
 <script>
+// =====================================================================
+// SALA GIOCHI – pagina principale
+// Mappa del codice di questa pagina:
+//   1. Catalogo giochi e copertine (le card della home)
+//   2. Apertura/chiusura dei giochi e uscita protetta (conferma durante una partita)
+//   3. Navigazione con #indirizzo (home, sezioni, link di invito)
+//   4. MEMORY: partita 1 contro 1 (online o sullo stesso dispositivo)
+// I 6 minigiochi multiplayer e la loro lobby sono nel file mg.js.
+// Nella versione con link (GitHub) il collegamento tra telefoni è nel file net.js.
+// =====================================================================
 {
   // ===== Catalogo giochi =====
   // Per aggiungere un gioco: un nuovo oggetto qui sotto.
@@ -392,7 +413,6 @@ button.btn{cursor:pointer}
     { id:'sushi', mode:'multi', view:'mg', title:'Bacchette', cover:'sushi', tags:['2-4 giocatori'],
       desc:'Il sushi scorre sul nastro: afferrane più di tutti in 60 secondi.' }
   ];
-  const MULTI_SLOTS = 8;
 
   const COVERS = {
     mouse:`<svg class="cover" viewBox="0 0 320 200" aria-hidden="true"><rect width="320" height="200" fill="#ffd23f"/><rect y="150" width="320" height="50" fill="#e0a800"/><path d="M230 90 l50 30 h-50z" fill="#fff3b0" stroke="#1b1b2f" stroke-width="3"/><circle cx="246" cy="108" r="4" fill="#e0a800"/><circle cx="262" cy="114" r="3" fill="#e0a800"/><g fill="none" stroke="#1b1b2f" stroke-width="3"><rect x="150" y="92" width="44" height="58" rx="4"/><path d="M161 92v58M172 92v58M183 92v58"/></g><ellipse cx="90" cy="128" rx="42" ry="26" fill="#c9c9d6" stroke="#1b1b2f" stroke-width="3"/><circle cx="62" cy="104" r="15" fill="#c9c9d6" stroke="#1b1b2f" stroke-width="3"/><circle cx="62" cy="104" r="7" fill="#f2a3b3"/><circle cx="118" cy="122" r="4" fill="#1b1b2f"/><circle cx="132" cy="132" r="5" fill="#f2a3b3"/><path d="M50 140 q-30 10 -36 -8" stroke="#1b1b2f" stroke-width="3" fill="none"/></svg>`,
@@ -431,12 +451,10 @@ button.btn{cursor:pointer}
   const multi = GAMES.filter(g => g.mode === 'multi');
 
   document.getElementById('g-single').innerHTML = single.map(card).join('');
-  document.getElementById('g-multi').innerHTML =
-    multi.map(card).join('') +
-    Array.from({length: Math.max(0, MULTI_SLOTS - multi.length)}, (_, i) =>
-      `<div class="empty"><div><b>+</b>Slot libero ${multi.length + i + 1}<br>il prossimo gioco multiplayer va qui</div></div>`).join('');
+  document.getElementById('g-multi').innerHTML = multi.map(card).join('');
 
-  // ===== Lettore di gioco =====
+  // ===== Apertura e chiusura dei giochi =====
+  // Il 'lettore' (iframe) è pronto per i futuri giochi single player che avranno un loro url.
   const player = document.getElementById('player');
   const frame = document.getElementById('p-frame');
   const pTitle = document.getElementById('p-title');
@@ -469,8 +487,29 @@ button.btn{cursor:pointer}
     }
     document.body.style.overflow = '';
   }
+  // ===== Uscita protetta =====
+  // Durante una partita il tasto "indietro" del telefono, "Esci" ed Esc chiedono conferma,
+  // così una stanza non si chiude per sbaglio. Ogni gioco dice con busy() se c'è qualcosa da perdere.
+  const cf = document.getElementById('sg-confirm');
+  const busyText = () => { const v = openView && VIEWS[openView]; return v && v.busy ? v.busy() : ''; };
+  let guard = false;
+  const armGuard = () => { if(!guard && busyText()){ try { history.pushState({ sg: 1 }, ''); guard = true; } catch(_) {} } };
+  const exitNow = () => { cf.hidden = true; closeGame(); location.hash = 'multi'; };
+  function askExit(){
+    const t = busyText(); if(!t) return exitNow();
+    document.getElementById('sg-cf-d').textContent = t; cf.hidden = false;
+  }
+  document.getElementById('sg-cf-stay').addEventListener('click', () => { cf.hidden = true; armGuard(); });
+  document.getElementById('sg-cf-go').addEventListener('click', exitNow);
+  document.addEventListener('pointerdown', armGuard, true);   // si prepara la protezione a ogni tocco durante la partita
+  addEventListener('popstate', () => {
+    if(!guard) return;
+    guard = false;
+    if(busyText()){ armGuard(); askExit(); }       // "indietro" durante una partita: si chiede prima
+    else history.back();                             // nessuna partita in corso: "indietro" funziona normalmente
+  });
   document.addEventListener('click', e => {
-    if(e.target.closest('[data-exit]')){ closeGame(); location.hash = 'multi'; }
+    if(e.target.closest('[data-exit]')){ e.preventDefault(); askExit(); }
   });
 
   document.addEventListener('click', e => {
@@ -481,7 +520,11 @@ button.btn{cursor:pointer}
   document.getElementById('p-full').addEventListener('click', () => {
     try { frame.requestFullscreen && frame.requestFullscreen().catch(() => {}); } catch(_) {}
   });
-  document.addEventListener('keydown', e => { if(e.key === 'Escape' && (player.classList.contains('open') || openView)){ closeGame(); location.hash = 'home'; } });
+  document.addEventListener('keydown', e => {
+    if(e.key !== 'Escape') return;
+    if(!cf.hidden){ cf.hidden = true; return; }
+    if(openView) askExit(); else if(player.classList.contains('open')){ closeGame(); location.hash = 'home'; }
+  });
 
   // ===== Navigazione con #hash =====
   const links = [...document.querySelectorAll('nav a')];
@@ -499,9 +542,10 @@ button.btn{cursor:pointer}
   const FACES = MCOL;
   const $ = id => document.getElementById(id);
   const mStatus = $('m-status'), mBoard = $('m-board'), mP = [$('m-p0'), $('m-p1')];
-  let room = null, myPeer = null, online = false;
+  let room = null, myPeer = null;
   let nick = ''; try { nick = localStorage.getItem('sg-nick') || ''; } catch(_) {}
-  if(!nick) nick = 'Giocatore ' + Math.floor(100 + Math.random()*900);
+  if(!nick) nick = 'Giocatore ' + Math.floor(10 + Math.random()*90);
+  nick = nick.slice(0,16);
   $('m-nick').value = nick;
 
   let mode = null;          // null | 'online' | 'local'
@@ -603,11 +647,11 @@ button.btn{cursor:pointer}
       const op = get(partner);
       if(!op){
         const shut = room.sgStatus && room.sgStatus().closed;
-        if(!goneTimer && !(game && game.over)) goneTimer = setTimeout(() => { if(!room.peers().some(p => p.peer === partner)) left(); }, window.SG_WEB && !shut ? 15000 : shut ? 1500 : 4000);
+        if(!goneTimer && !(game && game.over)) goneTimer = setTimeout(() => { if(!room.peers().some(p => p.peer === partner)) left(); }, window.SG_WEB && !shut ? 15000 : shut ? 8000 : 4000);   // stanza chiusa: 8 s di attesa, l'host potrebbe solo aver ricaricato la pagina
       } else { clearTimeout(goneTimer); goneTimer = null; }
       const g = op && op.presence.g;
       if(isHost){
-        if(op && typeof op.presence.nick === 'string' && game.names[1] !== op.presence.nick.slice(0,24)){ game.names[1] = op.presence.nick.slice(0,24); push(); }
+        if(op && typeof op.presence.nick === 'string' && game.names[1] !== op.presence.nick.slice(0,16)){ game.names[1] = op.presence.nick.slice(0,16); push(); }
         if(g && g.id === game.id && g.act && Number.isInteger(g.act.n) && g.act.n > seen){
           seen = g.act.n;
           const c = g.act.c;
@@ -624,7 +668,7 @@ button.btn{cursor:pointer}
   function start(peer, wm){
     mode = 'online'; partner = peer; isHost = myPeer < peer;
     const opNick = (room.peers().find(p => p.peer === peer)?.presence.nick || 'Avversario');
-    if(isHost){ game = newGame([myPeer, peer], [nick, String(opNick).slice(0,24)]); gid = game.id; }
+    if(isHost){ game = newGame([myPeer, peer], [nick, String(opNick).slice(0,16)]); gid = game.id; }
     push();
   }
 
@@ -636,6 +680,18 @@ button.btn{cursor:pointer}
   }
 
   function myIdx(){ return mode === 'online' ? (isHost ? 0 : 1) : (game ? game.turn : -1); }
+
+  // suoni ed effetti (gli stessi dei minigiochi): si riproducono confrontando lo stato precedente
+  const fx = () => window.SG_FX;
+  let fxOpen = 0, fxNt = 0, fxOver = false, fxGid = null;
+  function playFx(){
+    const F = fx(); if(!F || !game) return;
+    if(game.id !== fxGid){ fxGid = game.id; fxOpen = game.open.length; fxNt = game.nt || 0; fxOver = !!game.over; return; }
+    if(game.open.length > fxOpen) F.SFX.tick();
+    if((game.nt || 0) > fxNt){ F.SFX.grab(); F.buzz(20); }
+    if(game.over && !fxOver){ const [a,b] = game.sc, me = myIdx(), w = a === b ? -1 : a > b ? 0 : 1; if(mode !== 'online' || w === me || w < 0) F.SFX.win(); else F.SFX.lose(); }
+    fxOpen = game.open.length; fxNt = game.nt || 0; fxOver = !!game.over;
+  }
 
   function render(){
     if(openView !== 'memory') return;
@@ -661,10 +717,12 @@ button.btn{cursor:pointer}
       return;
     }
 
+    playFx();
     // tabellone
     if(builtFor !== game.id){
       builtFor = game.id;
       mBoard.innerHTML = game.deck.map((f,i) => `<button class="tile" type="button" data-c="${i}" aria-label="Tessera ${i+1}"><span class="back"></span><span class="face"></span></button>`).join('');
+      requestAnimationFrame(fitBoard);
     }
     const me = myIdx();
     [...mBoard.children].forEach((b,i) => {
@@ -695,8 +753,20 @@ button.btn{cursor:pointer}
     $('m-turn').textContent = msg + (note && !game.over ? ' · ' + note : '');
   }
 
+  // il tabellone si ridimensiona per stare tutto nello schermo (telefono, tablet, computer; verticale e orizzontale)
+  function fitBoard(){
+    if(openView !== 'memory' || $('m-game').hidden) return;
+    mBoard.style.width = '';
+    const cs = getComputedStyle(mBoard), cols = cs.gridTemplateColumns.split(' ').length || 8, gap = parseFloat(cs.rowGap) || 8;
+    const rows = Math.ceil(32 / cols), avail = innerHeight - mBoard.getBoundingClientRect().top - parseFloat(getComputedStyle(mBoard.closest('.mwrap')).paddingBottom || 0) - 8;
+    const w = Math.max(40, ((avail - (rows - 1)*gap) / rows) * .75);
+    mBoard.style.width = Math.min(mBoard.parentElement.clientWidth, cols*w + (cols - 1)*gap) + 'px';
+  }
+  addEventListener('resize', fitBoard);
+
   mBoard.addEventListener('click', e => {
     const b = e.target.closest('.tile'); if(!b || !game) return;
+    fx() && fx().unlock();
     const c = +b.dataset.c;
     if(mode === 'local') flip(game, game.turn, c);
     else if(mode === 'online' && isHost){ if(game.turn === 0) flip(game, 0, c); }
@@ -707,7 +777,7 @@ button.btn{cursor:pointer}
   });
 
   $('m-nick').addEventListener('input', e => {
-    nick = e.target.value.trim().slice(0,24) || 'Giocatore';
+    nick = e.target.value.trim().slice(0,16) || 'Giocatore';
     try { localStorage.setItem('sg-nick', nick); } catch(_) {}
     if(game && mode === 'online' && isHost) game.names[0] = nick;
     push(); render();
@@ -762,9 +832,20 @@ button.btn{cursor:pointer}
     window.SG_mjoin = c => { const go = n => { if(room) mJoin(c); else if(n > 0) setTimeout(() => go(n-1), 300); }; go(20); };
   }
 
+  // ripresa dopo il ricaricamento (versione con link): si rientra nella stessa stanza e si riparte con una nuova partita
+  if(WEB) setInterval(() => { if(mCode && queued && room) try { sessionStorage.setItem('sg-mem', JSON.stringify({ code: mCode, hub: room.sgRole === 'hub', t: Date.now() })); } catch(_) {} }, 1000);
+  async function mResume(){
+    let d = null; try { d = JSON.parse(sessionStorage.getItem('sg-mem') || 'null'); } catch(_) {}
+    if(!d || !d.code || Date.now() - d.t > 120000 || mCode || !room) return;
+    if(location.hash !== '#gioco-memory') return;
+    if(d.hub){ try { await room.sgHost(d.code); } catch(_) { return; } mShow(d.code); queue(); }
+    else mJoin(d.code);
+  }
+
   VIEWS.memory = {
+    busy(){ return (mode === 'online' && game && !game.over) ? 'La partita a Memory è in corso: se esci, finisce anche per il tuo avversario.' : ''; },
     open(){ if(WEB){ mCode = null; render(); setTimeout(() => window.SG_probe && window.SG_probe($('m-net')), 300); } else if(room) queue(); else render(); },
-    close(){ unqueue(); if(WEB && room && room.sgLeave){ room.sgLeave(); mCode = null; } }
+    close(){ unqueue(); try { sessionStorage.removeItem('sg-mem'); } catch(_) {} if(WEB && room && room.sgLeave){ room.sgLeave(); mCode = null; } }
   };
 
   if(window.claude && typeof window.claude.use === 'function'){
@@ -772,8 +853,9 @@ button.btn{cursor:pointer}
       if(!r) return;
       room = r;
       r.onPeers(sync, () => { room = null; render(); });
-      r.onConnection(c => { online = c; $('m-conn').hidden = c; });
+      r.onConnection(c => { $('m-conn').hidden = c; });
       if(openView === 'memory' && !queued && !game && !WEB) queue();
+      if(WEB) setTimeout(mResume, 0);
     }).catch(() => {});
   }
   addEventListener('hashchange', route);
@@ -781,6 +863,6 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="mg.js?v=5"></script>
+<script src="mg.js?v=6"></script>
 </body>
 </html>

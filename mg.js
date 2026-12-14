@@ -1,5 +1,15 @@
-// Sala giochi: minigiochi multiplayer (lobby comune + 6 giochi)
-// L'host simula tutto e manda lo stato; gli altri mandano solo il pulsante.
+// =====================================================================
+// SALA GIOCHI – minigiochi multiplayer (lobby comune + 6 giochi)
+// Come funziona: chi crea la stanza (host) calcola tutto il gioco e manda lo stato agli altri
+// circa 20 volte al secondo; gli altri mandano solo il loro pulsante (premuto/rilasciato).
+// Mappa del file:
+//   - utilità di disegno, suoni, vibrazione, particelle
+//   - i 6 giochi: ognuno ha init (partenza), step (regole, solo sull'host), rank (classifica),
+//     draw (disegno su ogni telefono) e, se serve, frame/input (tempi misurati sul telefono)
+//   - RETE E LOBBY: stanza, colori, pronto, 3-2-1, rivincita, uscite e rientri
+//   - schermata di gioco, pulsante, schermata finale, ripresa dopo il ricaricamento
+// Per aggiungere un gioco: un nuovo oggetto come 'racers' e una voce in GM e nel catalogo di index.html.
+// =====================================================================
 (() => {
 'use strict';
 const SG = window.SG; if(!SG) return;
@@ -65,6 +75,7 @@ const SFX = {
   lose:   () => [392, 330, 262].forEach((f,i) => later(i*150, () => tone(f, .22, 'triangle', .1)))
 };
 const buzz = ms => { try { navigator.vibrate && navigator.vibrate(ms); } catch(_) {} };
+window.SG_FX = { SFX, buzz, unlock, isMuted: () => muted };   // usati anche dal Memory
 
 // ---------- particelle e scossa (solo locali, non viaggiano in rete) ----------
 let PT = [], shake = 0;
@@ -521,19 +532,28 @@ const pigs = {
 // =====================================================================
 // 6. BACCHETTE (sushi)
 // =====================================================================
-const BY = 270, BH = 100, SUSHI_T = 60;
+const SUSHI_T = 60;
 const sushi = {
   title:'Bacchette', btn:'AFFERRA',
   help:'Premi quando un pezzo di sushi passa nel tuo cerchio sul nastro. Se manchi, le bacchette ci mettono un attimo a tornare.',
   init(pl, md){
-    // posti simmetrici: il sushi arriva da entrambi i lati, così nessuno è sempre l'ultimo a vederlo passare
-    const pos4 = { Y:[260,-1], R:[260,1], B:[700,-1], G:[700,1] }, pos2 = [[320,-1],[640,1]];
-    const ch = pl.map((c,i) => { const p = md === 2 ? pos2[i] : pos4[c]; return { c, x:p[0], s:p[1], cd:0, a:0, sc:0, h:0 }; });
-    return { t:SUSHI_T, el:0, ch, pc:[], nid:1, sp:.6, pp:[] };
+    // In 2: un nastro, uno sopra e uno sotto, ai due lati. In 4: due nastri (uno per chi sta sopra, uno per chi
+    // sta sotto); su ogni nastro i due giocatori sono ai due capi e il sushi arriva da entrambe le direzioni,
+    // così nessuno è svantaggiato e nessuno deve contendersi lo stesso pezzo nello stesso punto.
+    const two = md !== 2;
+    const pos4 = { Y:[260,-1], B:[700,-1], R:[260,1], G:[700,1] }, pos2 = [[320,-1],[640,1]];
+    const ch = pl.map((c,i) => { const p = two ? pos4[c] : pos2[i]; return { c, x:p[0], s:p[1], b: two && p[1] > 0 ? 1 : 0, cd:0, a:0, sc:0, h:0 }; });
+    return { t:SUSHI_T, el:0, ch, pc:[], nid:1, sp:.6, pp:[], ys: two ? [222, 318] : [270], bh: two ? 80 : 100 };
   },
   step(g, dt, I){
     g.t = Math.max(0, g.t - dt); g.el += dt;
-    g.sp -= dt; if(g.sp <= 0 && g.t > 0){ g.sp = rnd(.45, 1.15); const dir = g.nid % 2 ? 1 : -1; g.pc.push({ i: g.nid++, x: dir > 0 ? -40 : W + 40, v: dir*rnd(130, 380), k: Math.floor(Math.random()*4) }); }
+    const nb = g.ys.length;
+    g.sp -= dt;
+    if(g.sp <= 0 && g.t > 0){
+      g.sp = nb > 1 ? rnd(.3, .75) : rnd(.45, 1.15);
+      const b = g.nid % nb, dir = Math.floor(g.nid / nb) % 2 ? -1 : 1;     // nastro e direzione si alternano
+      g.pc.push({ i: g.nid++, b, x: dir > 0 ? -40 : W + 40, v: dir*rnd(130, 380), k: Math.floor(Math.random()*4) });
+    }
     g.pc.forEach(p => p.x += p.v*dt); g.pc = g.pc.filter(p => p.x < W + 50 && p.x > -50);
     g.pp.forEach(p => { p[3] += dt; p[1] += p[4]*30*dt; }); g.pp = g.pp.filter(p => p[3] < 1);
     // ordine casuale: se due giocatori premono nello stesso istante, nessuno è favorito
@@ -541,10 +561,11 @@ const sushi = {
       const inp = I[ch.c]; ch.cd = Math.max(0, ch.cd - dt); ch.a = Math.max(0, ch.a - dt*3.5);
       if(inp.press && inp.on && ch.cd <= 0 && g.t > 0){
         ch.a = 1; let best = null, bd = 34;
-        // chi gioca da remoto ha circa un decimo di secondo di ritardo: si guarda anche dove era il sushi un attimo prima
-        for(const p of g.pc){ const d = Math.min(Math.abs(p.x - ch.x), inp.rm ? Math.abs(p.x - p.v*Math.min(.5, inp.lat*2 || .12) - ch.x) : 1e9); if(d < bd){ bd = d; best = p; } }
-        if(best){ g.pc = g.pc.filter(p => p !== best); ch.sc++; ch.h = best.k + 1; ch.cd = .35; g.pp.push([ch.x, BY + ch.s*70, '+1', 0, ch.s]); ev(g, 'grab', ch.x, BY, ch.c); }
-        else { ch.h = 0; ch.cd = .65; ev(g, 'miss', ch.x, BY, ch.c); }
+        // chi gioca da remoto ha un po' di ritardo: si guarda anche dove era il sushi un attimo prima
+        for(const p of g.pc){ if((p.b || 0) !== ch.b) continue; const d = Math.min(Math.abs(p.x - ch.x), inp.rm ? Math.abs(p.x - p.v*Math.min(.5, inp.lat*2 || .12) - ch.x) : 1e9); if(d < bd){ bd = d; best = p; } }
+        const y = g.ys[ch.b];
+        if(best){ g.pc = g.pc.filter(p => p !== best); ch.sc++; ch.h = best.k + 1; ch.cd = .35; g.pp.push([ch.x, y + ch.s*60, '+1', 0, ch.s]); ev(g, 'grab', ch.x, y, ch.c); }
+        else { ch.h = 0; ch.cd = .65; ev(g, 'miss', ch.x, y, ch.c); }
       }
     }
     return g.t <= 0 && g.el > SUSHI_T + .8;
@@ -560,28 +581,36 @@ const sushi = {
     x.restore();
   },
   draw(x, g, C){
+    const ys = g.ys || [270], bh = g.bh || 100;
     x.fillStyle = '#c98b4f'; x.fillRect(0,0,W,H);
     x.strokeStyle = 'rgba(110,60,20,.25)'; x.lineWidth = 2; for(let y = 30; y < H; y += 60){ x.beginPath(); x.moveTo(0,y); x.lineTo(W,y); x.stroke(); }
-    x.fillStyle = '#2b2b3a'; x.fillRect(0, BY - BH/2, W, BH);
-    x.fillStyle = '#3a3a4c'; const off = (g.el*160) % 40; for(let i = -40; i < W; i += 40){ x.fillRect(i + off, BY - BH/2 + 6, 4, BH/2 - 10); x.fillRect(i - off + 40, BY + 4, 4, BH/2 - 10); }
-    x.fillStyle = '#1b1b2f'; x.fillRect(0, BY - BH/2 - 6, W, 6); x.fillRect(0, BY + BH/2, W, 6);
-    for(const ch of g.ch){ x.strokeStyle = COL[ch.c].c; x.lineWidth = 4; x.setLineDash([8,8]); x.beginPath(); x.arc(ch.x, BY, ch.s < 0 ? 34 : 42, ch.s < 0 ? Math.PI : 0, ch.s < 0 ? TAU : Math.PI); x.stroke(); } x.setLineDash([]);
-    for(const p of g.pc) this.piece(x, sm('s'+p.i, p.x), BY, p.k);
+    // nastri (le righe si muovono nelle due direzioni: metà superiore verso destra, metà inferiore verso sinistra)
+    const off = (g.el*160) % 40;
+    for(const by of ys){
+      x.fillStyle = '#2b2b3a'; x.fillRect(0, by - bh/2, W, bh);
+      x.fillStyle = '#3a3a4c'; for(let i = -40; i < W; i += 40){ x.fillRect(i + off, by - bh/2 + 6, 4, bh/2 - 10); x.fillRect(i - off + 40, by + 4, 4, bh/2 - 10); }
+      x.fillStyle = '#1b1b2f'; x.fillRect(0, by - bh/2 - 6, W, 6); x.fillRect(0, by + bh/2, W, 6);
+    }
+    for(const ch of g.ch){ x.strokeStyle = COL[ch.c].c; x.lineWidth = 4; x.setLineDash([8,8]); x.beginPath(); x.arc(ch.x, ys[ch.b || 0], 34, 0, TAU); x.stroke(); } x.setLineDash([]);
+    for(const p of g.pc) this.piece(x, sm('s'+p.i, p.x), ys[p.b || 0], p.k, bh < 100 ? .85 : 1);
     for(const ch of g.ch){
-      const s = ch.s, edge = s < 0 ? 0 : H, a = sm('ca'+ch.c, ch.a);
+      const s = ch.s, edge = s < 0 ? 0 : H, a = sm('ca'+ch.c, ch.a), by = ys[ch.b || 0];
       const bowlY = s < 0 ? 48 : H - 48;
       x.fillStyle = '#fff8ee'; x.beginPath(); x.ellipse(ch.x - 90, bowlY, 46, 30, 0, 0, TAU); x.fill(); x.lineWidth = 5; x.strokeStyle = COL[ch.c].c; x.stroke();
       txt(x, String(ch.sc), ch.x - 90, bowlY + 2, 26, '#1b1b2f');
+      // corona su chi è in testa da solo
       const top = Math.max(...g.ch.map(q => q.sc)); if(ch.sc > 0 && ch.sc === top && g.ch.filter(q => q.sc === top).length === 1){ x.fillStyle = '#ffd23f'; x.strokeStyle = '#1b1b2f'; x.lineWidth = 2.5; const cy = bowlY - 26, X0 = ch.x - 90; x.beginPath(); x.moveTo(X0-16, cy+8); x.lineTo(X0-16, cy-6); x.lineTo(X0-8, cy+1); x.lineTo(X0, cy-10); x.lineTo(X0+8, cy+1); x.lineTo(X0+16, cy-6); x.lineTo(X0+16, cy+8); x.closePath(); x.fill(); x.stroke(); }
-      const tipY = BY + s*(14 + (1-a)*92), baseY = edge;
+      // bacchette: a riposo lontane dal nastro, quando scattano arrivano al centro del proprio nastro
+      const reach = Math.abs((s < 0 ? 0 : H) - by) - 60, tipY = by + s*(12 + (1-a)*Math.min(92, reach - 12)), baseY = edge;
       x.lineCap = 'round';
-      [-9, 9].forEach((dx, j) => { x.strokeStyle = COL[ch.c].d; x.lineWidth = 11; x.beginPath(); x.moveTo(ch.x + dx*2.2, baseY); x.lineTo(ch.x + dx*(.4 + (1-a)*.6), tipY); x.stroke();
+      [-9, 9].forEach(dx => { x.strokeStyle = COL[ch.c].d; x.lineWidth = 11; x.beginPath(); x.moveTo(ch.x + dx*2.2, baseY); x.lineTo(ch.x + dx*(.4 + (1-a)*.6), tipY); x.stroke();
         x.strokeStyle = COL[ch.c].c; x.lineWidth = 7; x.beginPath(); x.moveTo(ch.x + dx*2.2, baseY); x.lineTo(ch.x + dx*(.4 + (1-a)*.6), tipY); x.stroke(); });
       if(a > .3 && ch.h) this.piece(x, ch.x, tipY + s*8, ch.h - 1, .6);
       if(ch.c === C.me) tu(x, ch.x + 70, bowlY);
       x.font = '600 19px Rubik, sans-serif'; x.textAlign = 'center'; x.fillStyle = '#1b1b2f'; x.fillText(C.nm(ch.c), ch.x - 90, bowlY + (s < 0 ? 42 : -42));
     }
     g.pp.forEach(p => { x.globalAlpha = Math.max(0, 1 - p[3]); outlined(x, p[2], p[0] + 40, p[1], 28, '#ffd23f'); }); x.globalAlpha = 1;
+    // tempo rimasto (pulsa negli ultimi 10 secondi)
     const secs = Math.ceil(g.t);
     const pulse = secs <= 10 && g.t > 0 ? 1 + .08*Math.sin(g.el*12) : 1;
     x.save(); x.translate(480, 40); x.scale(pulse, pulse); x.fillStyle = 'rgba(27,27,47,.85)'; rr(x, -60, -24, 120, 48, 16); x.fill();
@@ -725,13 +754,13 @@ function cur(){
   if(room) for(const p of room.peers()){ const m = p.presence && p.presence.mg; if(!p.sameTab && m && m.rm === S.code && m.h && m.s){ hs = m.s; break; } }
   if(hs){ S.seen = now; return hs; }
   // nella versione con link non si distingue "l'host è uscito" da "ho perso il segnale": si aspetta di più
-  if(S.seen && room && room.sgStatus && room.sgStatus().closed && now - S.seen > 1500) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza ha chiuso il gioco, quindi la partita è terminata.');
+  if(S.seen && room && room.sgStatus && room.sgStatus().closed && now - S.seen > 8000) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza ha chiuso il gioco, quindi la partita è terminata.');
   if(S.seen && now - S.seen > (room && room.sgRole ? 25000 : 8000)) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza è uscito, quindi la partita è terminata.');
   // versione con link: si riprova fino a 1 minuto (chi ha creato la stanza potrebbe avere cambiato app un momento)
   const web = !!(room && room.sgStatus), st = web ? room.sgStatus() : null;
   if(!S.seen && web){
     const secs = Math.round((now - S.t)/1000);
-    $('mg-rgame').textContent = 'Collegamento alla stanza…';
+    $('mg-rgame').textContent = 'Collegamento alla stanza…'; $('mg-title').textContent = 'Minigiochi';
     $('mg-rmode').textContent = !st.sig ? `Mi collego al server… (${secs} s)`
       : st.err === 'peer-unavailable' ? `La stanza ${S.code} non risponde ancora: chi l'ha creata deve tenere il gioco aperto sullo schermo. Riprovo… (${secs} s)`
       : `Cerco la stanza ${S.code}… (${secs} s)`;
@@ -759,8 +788,35 @@ function show(s){
 function err(m){ const e = $('mg-err'); e.textContent = m; e.hidden = !m; }
 
 function leave(){
+  try { sessionStorage.removeItem('sg-mg'); } catch(_) {}
   S = null; HS = null; V = null; L = {}; Lid = null; SM.clear(); lastLv = -1; pointers.clear();
   if(room){ room.presence({ mg: null }).catch(() => {}); if(room.sgLeave) room.sgLeave(); }
+}
+
+// ---------- ripresa dopo il ricaricamento della pagina ----------
+// Ogni secondo si salva in questa scheda del browser a quale stanza si partecipa (e, per l'host
+// della versione con link, tutta la partita). Se la pagina viene ricaricata si rientra da soli.
+setInterval(() => {
+  if(!S || !room) return;
+  const data = { code: S.code, host: S.host, col: S.col, chosen: (HS && HS.gm) || (V && V.gm) || chosen, t: Date.now(), hs: S.host && room.sgHost ? HS : null };
+  try { sessionStorage.setItem('sg-mg', JSON.stringify(data)); } catch(_) {}
+}, 1000);
+async function tryResume(){
+  let d = null; try { d = JSON.parse(sessionStorage.getItem('sg-mg') || 'null'); } catch(_) {}
+  if(!d || !d.code || Date.now() - d.t > 120000 || S) return;
+  const h = location.hash, m = h.match(/^#gioco-([a-z]+)$/);
+  if(!(m && GM[m[1]]) && h !== '#stanza-' + d.code.toLowerCase()) return;
+  if(GM[d.chosen]) SG.openGame(d.chosen);
+  if(d.host && d.hs && room.sgHost){
+    // l'host riapre la stessa stanza con lo stesso codice e riprende la partita da dove era
+    try { await room.sgHost(d.code); } catch(_) { return; }
+    S = { code:d.code, host:true, col:d.col, rd:0, b:0, n:0, x:null, t:performance.now(), seen:0 };
+    HS = d.hs; HS.ev = ''; for(const k in LI) delete LI[k];
+    const now = performance.now(); for(const c in HS.cl) lastSeen[HS.cl[c]] = now;
+    fatal = false; enterRoom();
+  } else if(!d.host){
+    join(d.code); if(S) S.col = d.col;
+  }
 }
 
 // ---------- UI casa ----------
@@ -890,7 +946,7 @@ const fsToggle = () => {
   const el = $('v-mg');
   try {
     const p = document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen && el.requestFullscreen();
-    if(p && p.then) p.then(() => { try { screen.orientation && screen.orientation.lock && screen.orientation.lock('landscape').catch(() => {}); } catch(_) {} }).catch(() => {});
+    if(p && p.then) p.then(() => { try { const o = window.screen.orientation; if(document.fullscreenElement && o && o.lock) o.lock('landscape').catch(() => {}); } catch(_) {} }).catch(() => {});
   } catch(_) {}
 };
 $('mg-fs').addEventListener('click', fsToggle); $('mg-fs2').addEventListener('click', fsToggle);
@@ -1012,7 +1068,17 @@ window.SG_probe = el => {
     el.style.color = r.ok ? '#34c26b' : '#ff8a80';
   });
 };
-SG.VIEWS.mg = { open: openFor, close(){ setB(0, performance.now()); leave(); fatal = false; show('home'); } };
+SG.VIEWS.mg = {
+  open: openFor,
+  close(){ setB(0, performance.now()); leave(); fatal = false; show('home'); },
+  // testo della conferma se si prova a uscire durante una partita ('' = si può uscire senza chiedere)
+  busy(){
+    if(!S || fatal) return '';
+    if(V && (V.ph === 'play' || V.ph === 'count')) return S.host ? 'La partita è in corso e sei tu ad aver creato la stanza: se esci, finisce per tutti.' : 'La partita è in corso: se esci, gli altri continueranno senza di te.';
+    if(S.host && members().size > 1) return 'Sei tu ad aver creato la stanza: se esci, si chiude per tutti.';
+    return '';
+  }
+};
 window.SG_join = code => {
   const g = SG.GAMES.find(x => x.view === 'mg');
   SG.openGame(g.id);
@@ -1023,8 +1089,9 @@ if(location.hash.startsWith('#stanza-')) window.SG_join(location.hash.slice(8));
 else { const m = location.hash.match(/^#gioco-([a-z]+)$/); if(m && GM[m[1]] && !$('v-mg').hidden) openFor({ id: m[1] }); }
 
 if(window.claude && typeof window.claude.use === 'function'){
-  window.claude.use('room').then(r => { if(!r) return; room = r; r.onPeers(() => {}, () => { room = null; }); }).catch(() => {});
+  window.claude.use('room').then(r => { if(!r) return; room = r; r.onPeers(() => {}, () => { room = null; }); setTimeout(tryResume, 0); }).catch(() => {});
 }
 
+// solo per le prove automatiche
 window.__mg = { get V(){ return V; }, get me(){ return myCol(V); }, setB, TP, GM, get S(){ return S; } };
 })();

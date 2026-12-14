@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 5;
+  const VERSION = 6;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
     : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
@@ -15,7 +15,9 @@
   const rnd = () => Math.random().toString(36).slice(2, 10);
   const OPT = { clean: true, keepalive: 20, reconnectPeriod: 2000, connectTimeout: 7000, protocolVersion: 4 };
 
-  const myId = 'p' + rnd();            // identità di questo telefono finché la pagina resta aperta
+  // identità di questo telefono: resta la stessa anche ricaricando la pagina, così si rientra nella stessa partita
+  let myId = ''; try { myId = sessionStorage.getItem('sg-id') || ''; } catch(_) {}
+  if(!/^p[a-z0-9]{4,12}$/.test(myId)){ myId = 'p' + rnd(); try { sessionStorage.setItem('sg-id', myId); } catch(_) {} }
   let role = null, code = null;
   let pres = {};                       // la mia presenza
   let members = new Map();             // id -> presenza (me compreso)
@@ -57,19 +59,29 @@
     role = 'hub'; code = c; members = new Map(); rebuild();
     return new Promise((resolve, reject) => {
       let done = false;
-      const announce = e => pub(e.c, T(c, 'i'), { ts: Date.now(), v: VERSION }, { qos: 0, retain: true });
+      const announce = e => pub(e.c, T(c, 'i'), { ts: Date.now(), v: VERSION, id: myId }, { qos: 0, retain: true });
       BROKERS.forEach(url => {
         // se l'host sparisce all'improvviso, il server cancella da solo l'annuncio della stanza
         const e = { url, c: mk(url, { will: { topic: T(c, 'i'), payload: '', qos: 0, retain: true } }) };
         clients.push(e);
         e.c.on('connect', () => {
           if(role !== 'hub' || code !== c) return;
-          e.c.subscribe(T(c, 'u/+'));
-          announce(e); dirty = true;
-          if(!done){ done = true; startHub(); resolve(); }
+          // prima si controlla che il codice non sia già usato da un'altra stanza attiva
+          e.c.subscribe([T(c, 'i'), T(c, 'u/+')]);
+          setTimeout(() => {
+            if(role !== 'hub' || code !== c || e.taken) return;
+            announce(e); dirty = true;
+            if(!done){ done = true; startHub(); resolve(); }
+          }, e.checked ? 0 : 700);
+          e.checked = true;
         });
         e.c.on('message', (topic, buf) => {
           if(Date.now() < dropUntil) return;
+          if(topic === T(c, 'i')){
+            const d = parse(buf);
+            if(!done && d && d.ts && d.id && d.id !== myId && Date.now() - d.ts < 40000){ e.taken = true; done = true; reset(); reject('taken'); }
+            return;
+          }
           const id = topic.slice(T(c, 'u/').length); if(!id || id === myId) return;
           const d = parse(buf); if(!d || typeof d !== 'object') return;
           heard.set(id, Date.now());
@@ -79,7 +91,7 @@
         e.c.on('error', () => {});
       });
       info = setInterval(() => clients.forEach(announce), 15000);
-      setTimeout(() => { if(!done){ reset(); reject('net'); } }, 15000);
+      setTimeout(() => { if(!done && role === 'hub' && code === c){ done = true; reset(); reject('net'); } }, 15000);
     });
   }
   function startHub(){
@@ -162,11 +174,11 @@
     onPeers(h){ ph.add(h); setTimeout(rebuild, 0); return () => ph.delete(h); },
     onConnection(h){ ch.add(h); setTimeout(() => h(connected), 0); return () => ch.delete(h); },
     connected(){ return connected; },
-    emit(){ return Promise.resolve(); }, on(){ return () => {}; },
     sgHost, sgJoin, sgLeave: reset, sgProbe,
     sgStatus(){ return { sig: sigOk || role === 'hub', err: lastErr, hub: found || role === 'hub', closed }; },
+    // solo per le prove automatiche
     sgDebug(){ return { role, code, myId, found, sigOk, lastErr, lastSnapAgo: lastSnap ? Date.now() - lastSnap : null, broker: role === 'guest' ? BROKERS[gIdx % BROKERS.length] : clients.filter(e => e.c.connected).map(e => e.url), members: members.size }; },
-    sgDebugDrop(ms){ dropUntil = Date.now() + ms; },
+    sgDebugDrop(ms){ dropUntil = Date.now() + ms; },   // solo per le prove: simula una perdita di segnale
     get sgCode(){ return code; }, get sgRole(){ return role; }, get sgRtt(){ return role === 'guest' ? rtt : 0; }
   };
   window.claude = { use: n => Promise.resolve(n === 'room' ? room : null) };
