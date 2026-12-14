@@ -374,8 +374,8 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="mqtt.min.js?v=10"></script>
-<script src="net.js?v=10"></script>
+<script src="mqtt.min.js?v=11"></script>
+<script src="net.js?v=11"></script>
 <script>
 // =====================================================================
 // SALA GIOCHI – pagina principale
@@ -439,6 +439,10 @@ button.btn{cursor:pointer}
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   const playable = g => !!(g.url || g.view);
+  // Su claude.ai le stanze funzionerebbero solo tra persone con un account claude.ai: lì i giochi multiplayer
+  // si aprono sul sito (GitHub), così il link e il QR della stanza si possono mandare a chiunque.
+  const SITE = 'https://tomarturxbt.github.io/sala-giochi/';
+  if(!window.SG_WEB) GAMES.forEach(g => { if(g.mode === 'multi' && !g.link) g.link = SITE + '#gioco-' + g.id; });
   const card = g => g.link ? `
     <a class="card" href="${esc(g.link)}" target="_blank" rel="noopener" aria-label="${esc(g.title)} (si apre in una nuova scheda)">
       ${COVERS[g.cover] || ''}
@@ -462,6 +466,7 @@ button.btn{cursor:pointer}
 
   document.getElementById('g-single').innerHTML = single.map(card).join('');
   document.getElementById('g-multi').innerHTML = multi.map(card).join('');
+  if(!window.SG_WEB) document.querySelector('#multi .head p').textContent = 'Si aprono sul sito della Sala Giochi in una nuova scheda: il link e il QR della stanza funzionano per chiunque, anche senza account.';
 
   // ===== Apertura e chiusura dei giochi =====
   // Il 'lettore' (iframe) è pronto per i futuri giochi single player che avranno un loro url.
@@ -873,6 +878,6 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="mg.js?v=10"></script>
+<script src="mg.js?v=11"></script>
 </body>
 </html>
