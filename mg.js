@@ -236,8 +236,10 @@ const racers = {
     // macchinine
     for(const k of g.k){
       // movimento fluido: tra un aggiornamento e l'altro la macchina continua con la sua velocità e la sua sterzata
-      const ah = C.ahead, steer = k.done ? 0 : (k.c === C.me ? C.b : k.st), Aa = sma('ra'+k.c, k.a) + (steer ? 3.1*ah : 0);
-      const X = sm('rx'+k.c, k.x) + Math.cos(Aa)*k.v*ah, Y = sm('ry'+k.c, k.y) + Math.sin(Aa)*k.v*ah, A = Aa;
+      // (lo smorzamento si applica alla posizione finale, non a quella vecchia: altrimenti la macchina va avanti e indietro)
+      // la propria macchina si mostra "in anticipo" (risponde subito al tasto), quelle degli altri dove sono adesso
+      const ah = k.c === C.me ? C.ahead : C.age, steer = k.done ? 0 : (k.c === C.me ? C.b : k.st), A = sma('ra'+k.c, k.a + (steer ? 3.1*ah : 0));
+      const X = sm('rx'+k.c, k.x + Math.cos(A)*k.v*ah), Y = sm('ry'+k.c, k.y + Math.sin(A)*k.v*ah);
       if(k.off && k.v > 60 && Math.random() < .5) PT.push({ x:X - Math.cos(A)*16, y:Y - Math.sin(A)*16, vx:rnd(-30,30), vy:rnd(-30,30), l:.5, m:.5, c:'#8d6e3f', s:7, g:0 });
       x.save(); x.translate(X, Y); x.rotate(A);
       x.fillStyle = 'rgba(0,0,0,.25)'; rr(x, -15, -7, 34, 20, 7); x.fill();
@@ -310,7 +312,8 @@ const pong = {
     for(const p of g.pd){
       // il proprio UFO si vede subito dove andrà (senza aspettare il ritardo di rete)
       const own = p.c === C.me && !isHostView && C.lat;
-      const Y = own ? clamp(sm('py'+p.c, p.y) + (C.b ? -420 : 420)*C.ahead, PH/2 + 6, H - PH/2 - 6) : clamp(sm('py'+p.c, p.y) + (p.vy || 0)*C.age, PH/2 + 6, H - PH/2 - 6), X = p.x, side = p.s === 'L' ? -1 : 1;
+      const Y = sm('py'+p.c, clamp(p.y + (own ? (C.b ? -420 : 420)*C.ahead : (p.vy || 0)*C.age), PH/2 + 6, H - PH/2 - 6)), X = p.x, side = p.s === 'L' ? -1 : 1;
+      (C.L.pY || (C.L.pY = {}))[p.c] = Y;
       x.save(); x.translate(X, Y);
       x.fillStyle = 'rgba(205,238,255,.85)'; x.beginPath(); x.ellipse(side*8, 0, 10, 24, 0, 0, TAU); x.fill();
       x.fillStyle = COL[p.c].c; x.beginPath(); x.ellipse(0, 0, PW/2 + 2, PH/2, 0, 0, TAU); x.fill();
@@ -319,8 +322,17 @@ const pong = {
       x.restore();
       if(p.c === C.me){ x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.ellipse(X, Y, PW/2 + 10, PH/2 + 10, 0, 0, TAU); x.stroke(); tu(x, X, Y - PH/2 - 24); }
     }
-    const ahead = g.sv <= 0 && !g.endT ? C.ahead : 0;   // pallina mostrata dove si trova adesso
-    const bx = sm('bx', g.b.x) + g.b.vx*ahead, by = clamp(sm('by', g.b.y) + g.b.vy*ahead, BR, H - BR), tr = C.L.trail || (C.L.trail = []);
+    const ahead = g.sv <= 0 && !g.endT ? C.age : 0;   // pallina mostrata dove si trova adesso (secondo l'host)
+    let ex = g.b.x + g.b.vx*ahead;
+    // la pallina "in anticipo" non deve attraversare un UFO: il rimbalzo lo decide l'host, qui si aspetta
+    for(const p of g.pd){ const f = p.x + (p.s === 'L' ? 1 : -1)*(PW/2 + BR), py = (C.L.pY && C.L.pY[p.c]) || p.y;
+      if(Math.abs(g.b.y - py) > PH/2 + BR) continue;
+      if(p.s === 'L' && g.b.vx < 0 && g.b.x >= f && ex < f) ex = f;
+      if(p.s === 'R' && g.b.vx > 0 && g.b.x <= f && ex > f) ex = f; }
+    // sui bordi alto/basso la pallina rimbalza anche nella previsione (non resta attaccata al bordo)
+    let ey = g.b.y + g.b.vy*ahead; const y0 = BR + 4, y1 = H - BR - 4;
+    if(ey < y0) ey = Math.min(y1, 2*y0 - ey); else if(ey > y1) ey = Math.max(y0, 2*y1 - ey);
+    const bx = sm('bx', ex), by = sm('by', ey), tr = C.L.trail || (C.L.trail = []);
     if(g.sv > 0) tr.length = 0; else { tr.push([bx, by]); if(tr.length > 10) tr.shift(); }
     tr.forEach(([X, Y], i) => { x.globalAlpha = i/tr.length*.35; x.fillStyle = '#ffd23f'; x.beginPath(); x.arc(X, Y, BR*(.4 + i/tr.length*.6), 0, TAU); x.fill(); }); x.globalAlpha = 1;
     glow(x, bx, by, 14, '#ffd23f'); x.fillStyle = '#ffe98a'; x.beginPath(); x.arc(bx, by, BR, 0, TAU); x.fill();
@@ -467,8 +479,10 @@ const semaforo = {
       txt(x, C.nm(c) + (c === C.me ? ' (tu)' : ''), X + 40, Y + 25, 19, '#fff', 'left', 'Rubik');
       for(let k = 0; k < 3; k++){ x.fillStyle = (g.w[c]||0) > k ? '#ffd23f' : 'rgba(255,255,255,.15)'; x.beginPath(); x.arc(X + 26 + k*26, Y + 58, 9, 0, TAU); x.fill(); }
       let s = '';
-      if(g.st === 'hold') s = g.h.includes(c) ? 'premuto ✓' : 'non preme';
-      else if(g.st === 'lights' || g.st === 'out') s = g.rt[c] === -1 ? 'squalificato' : g.rt[c] != null ? 'rilasciato' : 'in attesa…';
+      // il proprio riquadro risponde subito al dito, senza aspettare la conferma dell'host
+      const mine = c === C.me && !isHostView, sent = mine && C.L.sent === g.rid && g.rid;
+      if(g.st === 'hold') s = (mine ? C.b : g.h.includes(c)) ? 'premuto ✓' : 'non preme';
+      else if(g.st === 'lights' || g.st === 'out') s = g.rt[c] === -1 || (sent && C.L.jump === g.rid) ? 'squalificato' : g.rt[c] != null || sent ? 'rilasciato' : 'in attesa…';
       else s = g.rt[c] == null ? '—' : g.rt[c] < 0 ? 'squalificato' : `${Math.round(g.rt[c]*1000)} ms`;
       txt(x, s, X + w/2, Y + 105, 20, g.st === 'res' && g.win === c ? '#ffd23f' : '#fff');
     });
@@ -681,12 +695,14 @@ const LI = {}, lastSeen = {};
 const myLat = () => room && room.sgRtt ? Math.round(room.sgRtt + 100) : 0;
 function myM(){ return S ? { rm:S.code, h:S.host?1:0, nk:nick, col:S.col, rd:S.rd?1:0, b:S.b, n:S.n, x:S.x, lt: myLat() } : null; }
 const round2 = (k, v) => typeof v === 'number' ? Math.round(v*100)/100 : v;
-setInterval(() => {
+function flush(){
   if(!room || !dirty) return; dirty = false;
   const m = myM();
-  if(m && S.host && HS) m.s = JSON.parse(JSON.stringify(HS, round2));
+  // lo stato porta l'ora (dell'host) a cui si riferisce: così gli altri sanno esattamente quanto è "vecchio"
+  if(m && S.host && HS){ m.s = JSON.parse(JSON.stringify(HS, round2)); m.s.ts = Math.round(lastT); }
   room.presence({ mg: m }).catch(() => {});
-}, 45);
+}
+setInterval(flush, 45);
 const push = () => { dirty = true; };
 
 function members(){
@@ -834,7 +850,7 @@ function err(m){ const e = $('mg-err'); e.textContent = m; e.hidden = !m; }
 
 function leave(){
   try { sessionStorage.removeItem('sg-mg'); } catch(_) {}
-  S = null; HS = null; V = null; L = {}; Lid = null; SM.clear(); lastLv = -1; pointers.clear();
+  S = null; HS = null; V = null; L = {}; Lid = null; SM.clear(); clk = []; lastLv = -1; pointers.clear();
   if(room){ room.presence({ mg: null }).catch(() => {}); if(room.sgLeave) room.sgLeave(); }
 }
 
@@ -971,6 +987,7 @@ function setB(b, now){
   btn.classList.toggle('down', !!b);
   if(V && V.ph === 'play' && V.g && GM[V.gm].input){ const r = GM[V.gm].input(V.g, L, b ? 'press' : 'release', now); if(r) S.x = r; }
   push();
+  if(!S.host) flush();   // chi non è host manda subito il tasto, senza aspettare il prossimo invio
 }
 const pointers = new Set();
 btn.addEventListener('pointerdown', e => { e.preventDefault(); unlock(); pointers.add(e.pointerId); try { btn.setPointerCapture(e.pointerId); } catch(_) {} setB(1, performance.now()); });
@@ -1031,13 +1048,19 @@ function onFx(e, me){
     case 'round': SFX.score(); break;
   }
 }
-let snapT = 0, lastLv = -1, endKey = '', lastPh = '', lastCd = 0, goT = 0, lastFrame = performance.now(), lastHb = -1, hbT = 0;
+let snapT = 0, clk = [], lastLv = -1, endKey = '', lastPh = '', lastCd = 0, goT = 0, lastFrame = performance.now(), lastHb = -1, hbT = 0;
 function frame(){
   requestAnimationFrame(frame);
   if(!S || fatal) return;
   const now = performance.now();
   const v = cur(); if(!v || !S) return;
-  if(v !== V) snapT = now;   // è arrivato uno stato nuovo dall'host
+  if(v !== V){   // è arrivato uno stato nuovo dall'host
+    snapT = now;
+    // differenza tra l'orologio dell'host e il mio (più il ritardo minimo): si tiene la più piccola degli ultimi 4 s
+    if(!S.host && typeof v.ts === 'number'){ const d = now - v.ts;
+      if(clk.length && Math.abs(d - clk[clk.length - 1][1]) > 1500) clk = [];   // l'host ha ricaricato la pagina: orologio nuovo
+      clk.push([now, d]); while(clk.length > 2 && now - clk[0][0] > 4000) clk.shift(); }
+  }
   V = v; isHostView = S.host;
   if((v.lv || 0) !== lastLv){ if(lastLv !== -1 && S.rd){ S.rd = 0; push(); } lastLv = v.lv || 0; }
   if(v.ph === 'lobby'){ if(screen !== 'room') enterRoom(); renderRoom(v); return; }
@@ -1072,7 +1095,15 @@ function frame(){
     cx.save();
     if(shake > 0){ shake = Math.max(0, shake - fdt); const a = shake*30; cx.translate(rnd(-a, a), rnd(-a, a)); }
     // age: da quanto è arrivato l'ultimo stato; ahead: quanto avanti mostrare gli oggetti (stato + ritardo di rete)
-    const age = S.host || v.ph !== 'play' ? 0 : Math.min(.15, (now - snapT)/1000), lat = myLat()/2000;
+    // age: da quanto tempo (in secondi) vale lo stato che ho, misurato con l'ora dell'host e non con l'ora
+    // di arrivo: così le piccole variazioni della rete non diventano scatti sullo schermo
+    let age = 0;
+    if(!S.host && v.ph === 'play'){
+      if(typeof v.ts === 'number' && clk.length){ let off = Infinity; for(const c of clk) off = Math.min(off, c[1]); age = (now - off - v.ts)/1000; }
+      else age = (now - snapT)/1000;
+      age = clamp(age, 0, .25);
+    }
+    const lat = myLat()/2000;
     try { g.draw(cx, v.g, { me, nm, L, now, b: S.b, lat, age, ahead: S.host ? 0 : age + lat }); } catch(e) { console.error(e); }
     drawPT(cx, fdt);
     cx.restore();
