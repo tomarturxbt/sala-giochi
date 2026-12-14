@@ -565,7 +565,13 @@ const pigs = {
     CRATES.forEach((cx,i) => { const cy = crateY({ t }, i); x.fillStyle = '#b8783a'; rr(x, cx-22, cy-22, 44, 44, 5); x.fill(); x.strokeStyle = '#6b431f'; x.lineWidth = 4; x.stroke(); x.beginPath(); x.moveTo(cx-18,cy-18); x.lineTo(cx+18,cy+18); x.moveTo(cx+18,cy-18); x.lineTo(cx-18,cy+18); x.stroke(); });
     x.fillStyle = '#1b1b2f'; g.cb.forEach(b => { x.beginPath(); x.arc(b[0] + b[2]*age, b[1], 12, 0, TAU); x.fill(); });
     const mine = g.p.find(p => p.c === C.me);
-    const pigX = p => p.st === 'f' ? clamp(p.x + p.d*230*age, 50, W-50) : p.x, pigY = p => p.st === 'v' ? p.y + p.vy*age : p.y;
+    // posizione "adesso" del maialino, con le stesse regole dell'host: rimbalzo sui bordi, caduta, giro sul bersaglio
+    const pigX = p => {
+      if(p.st === 'f'){ let X = p.x + p.d*230*age; if(X < 50) X = 100 - X; else if(X > W-50) X = 2*(W-50) - X; return clamp(X, 50, W-50); }
+      if(p.st === 's') return railX({ ro }, p.ri, p.tk) + p.ox;       // resta attaccato al bersaglio che scorre
+      if(p.st === 'h') return p.x + p.vx*age;
+      return p.x; };
+    const pigY = p => p.st === 'v' ? p.y + p.vy*age + 550*age*age : p.st === 'h' ? p.y + p.vy*age + 450*age*age : p.y;
     if(mine && mine.st === 'f' && mine.u < DIVES){ const X = sm('px'+mine.c, pigX(mine)); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 3; x.setLineDash([6,10]); x.beginPath(); x.moveTo(X, mine.y + 26); x.lineTo(X, H - 34); x.stroke(); x.setLineDash([]); }
     for(const p of g.p){
       const X = sm('px'+p.c, pigX(p)), Y = sm('py'+p.c, pigY(p));
@@ -650,7 +656,10 @@ const sushi = {
     for(const ch of g.ch){ x.strokeStyle = COL[ch.c].c; x.lineWidth = 4; x.setLineDash([8,8]); x.beginPath(); x.arc(ch.x, ys[ch.b || 0], 34, 0, TAU); x.stroke(); } x.setLineDash([]);
     for(const p of g.pc) this.piece(x, sm('s'+p.i, p.x + p.v*C.age), ys[p.b || 0], p.k, bh < 100 ? .85 : 1);
     for(const ch of g.ch){
-      const s = ch.s, edge = s < 0 ? 0 : H, a = sm('ca'+ch.c, ch.a), by = ys[ch.b || 0];
+      let a = sm('ca'+ch.c, ch.a);
+      // le proprie bacchette scattano subito al tocco (se non sono ancora in pausa), senza aspettare l'host
+      if(ch.c === C.me && !isHostView && C.L.pressT && ch.cd <= 0) a = Math.max(a, 1 - (C.now - C.L.pressT)/1000*3.5);
+      const s = ch.s, edge = s < 0 ? 0 : H, by = ys[ch.b || 0];
       const bowlY = s < 0 ? 48 : H - 48;
       x.fillStyle = '#fff8ee'; x.beginPath(); x.ellipse(ch.x - 90, bowlY, 46, 30, 0, 0, TAU); x.fill(); x.lineWidth = 5; x.strokeStyle = COL[ch.c].c; x.stroke();
       txt(x, String(ch.sc), ch.x - 90, bowlY + 2, 26, '#1b1b2f');
@@ -983,7 +992,7 @@ function renderRoom(v){
 const btn = $('mg-btn');
 function setB(b, now){
   if(!S || (S.b ? 1 : 0) === b) return;
-  S.b = b; if(b) S.n++;
+  S.b = b; if(b){ S.n++; if(V && V.ph === 'play') L.pressT = now; }
   btn.classList.toggle('down', !!b);
   if(V && V.ph === 'play' && V.g && GM[V.gm].input){ const r = GM[V.gm].input(V.g, L, b ? 'press' : 'release', now); if(r) S.x = r; }
   push();
