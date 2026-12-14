@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 9;
+  const VERSION = 10;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
     : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];

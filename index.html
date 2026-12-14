@@ -98,6 +98,7 @@ nav a:hover,nav a.on{background:var(--sun);color:var(--deep)}
 .card{background:var(--card);color:var(--ink);border:3px solid var(--line);border-radius:18px;overflow:hidden;display:flex;flex-direction:column;text-align:start;padding:0;cursor:pointer;transition:transform .15s}
 .sec.alt .card{--line:#3a3a4c;background:#26263a;color:#f4f1ea}
 .card:hover{transform:translateY(-4px)}
+a.card{text-decoration:none}
 .card[disabled]{cursor:default}.card[disabled]:hover{transform:none}
 .cover{aspect-ratio:16/10;display:block;width:100%}
 .body{padding:16px 18px 18px;display:grid;gap:6px}
@@ -112,7 +113,7 @@ nav a:hover,nav a.on{background:var(--sun);color:var(--deep)}
 <section class="sec" id="single">
   <div class="wrap">
     <div class="head">
-      <div><span class="tag">1 giocatore</span><h2>Single player</h2><p>Giochi da affrontare da soli. Sono in preparazione: presto si potranno giocare qui.</p></div>
+      <div><span class="tag">1 giocatore</span><h2>Single player</h2><p>Giochi da affrontare da soli. Si aprono in una nuova scheda.</p></div>
     </div>
     <div class="grid" id="g-single"></div>
   </div>
@@ -373,8 +374,8 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="mqtt.min.js?v=9"></script>
-<script src="net.js?v=9"></script>
+<script src="mqtt.min.js?v=10"></script>
+<script src="net.js?v=10"></script>
 <script>
 // =====================================================================
 // SALA GIOCHI – pagina principale
@@ -390,13 +391,14 @@ button.btn{cursor:pointer}
   // ===== Catalogo giochi =====
   // Per aggiungere un gioco: un nuovo oggetto qui sotto.
   // mode: "single" o "multi"; url: percorso del gioco (es. "giochi/topolino/index.html"); senza url resta "In arrivo".
+  // link: gioco che sta su una sua pagina pubblica di claude.ai: si apre in una nuova scheda.
   const GAMES = [
     { id:'topolino-goloso', mode:'single', title:'Topolino goloso',
       desc:'Il formaggio arriva da destra: mangialo tutto e schiva le gabbiette.',
-      tags:['Arcade','2D'], cover:'mouse' },
+      tags:['Arcade','2D'], cover:'mouse', link:'https://claude.ai/artifact/Kb4uJnMthWu2Jq1MJUjPH1' },
     { id:'il-cameriere', mode:'single', title:'Il cameriere',
       desc:'Pizza, patatine e aperitivi da servire sulla terrazza del lago, tra fan che chiedono la firma.',
-      tags:['3D','Prima persona'], cover:'waiter' },
+      tags:['3D','Prima persona'], cover:'waiter', link:'https://claude.ai/artifact/Y55PfFbjqmXaUfnMexa9vr' },
     { id:'memory', mode:'multi', title:'Memory',
       desc:'32 tessere, 16 coppie di colori. Due giocatori a turno: chi trova più coppie vince.',
       tags:['2 giocatori','Online'], cover:'memory', view:'memory' },
@@ -437,7 +439,15 @@ button.btn{cursor:pointer}
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
   const playable = g => !!(g.url || g.view);
-  const card = g => `
+  const card = g => g.link ? `
+    <a class="card" href="${esc(g.link)}" target="_blank" rel="noopener" aria-label="${esc(g.title)} (si apre in una nuova scheda)">
+      ${COVERS[g.cover] || ''}
+      <div class="body">
+        <h3>${esc(g.title)}</h3>
+        <p>${esc(g.desc)}</p>
+        <div class="meta"><span class="live">Gioca ↗</span>${g.tags.map(t => `<span>${esc(t)}</span>`).join('')}</div>
+      </div>
+    </a>` : `
     <button class="card" type="button" data-id="${esc(g.id)}" ${playable(g) ? '' : 'disabled'} aria-label="${esc(g.title)}${playable(g) ? '' : ', in arrivo'}">
       ${COVERS[g.cover] || ''}
       <div class="body">
@@ -514,7 +524,7 @@ button.btn{cursor:pointer}
 
   document.addEventListener('click', e => {
     const c = e.target.closest('.card');
-    if(c && !c.disabled) openGame(c.dataset.id);
+    if(c && !c.disabled && c.dataset.id) openGame(c.dataset.id);
   });
   document.getElementById('p-close').addEventListener('click', () => { closeGame(); location.hash = 'home'; });
   document.getElementById('p-full').addEventListener('click', () => {
@@ -863,6 +873,6 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="mg.js?v=9"></script>
+<script src="mg.js?v=10"></script>
 </body>
 </html>
