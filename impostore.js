@@ -105,9 +105,10 @@ function applyCfg(c, b, n){
   const k = b.dataset.cfg, v = b.dataset.v;
   if(k) c[k] = k === 'hint' ? v : k === 'comp' ? v === 'true' : +v;
 }
+// la scheda ha lo stesso aspetto per tutti: chi è vicino non deve capire il ruolo dal colore o dalla forma
 function secretCard(s, tot){
   if(!s) return '';
-  return s.i ? `<div class="i-secret bad"><small>Il tuo ruolo</small><strong>Sei l'impostore!</strong>${s.h ? `<p>${esc(s.h[0])}: <b>${esc(s.h[1])}</b></p>` : '<p>Nessun indizio: ascolta gli altri e fingi.</p>'}${tot > 1 ? `<p>Gli impostori sono ${tot}, ma non sai chi sono gli altri.</p>` : ''}</div>`
+  return s.i ? `<div class="i-secret"><small>Il tuo ruolo</small><strong>Sei l'impostore!</strong>${s.h ? `<p>${esc(s.h[0])}: <b>${esc(s.h[1])}</b></p>` : '<p>Nessun indizio: ascolta gli altri e fingi.</p>'}${tot > 1 ? `<p>Gli impostori sono ${tot}, ma non sai chi sono gli altri.</p>` : ''}</div>`
     : `<div class="i-secret"><small>La tua parola</small><strong>${esc(s.w)}</strong><p>${tot > 1 ? `Tra voi ci sono ${tot} impostori.` : 'Tra voi c\'è un impostore.'}</p></div>`;
 }
 function board(rows){   // classifica: [[nome, punti]]
@@ -149,7 +150,7 @@ function home(){
 }
 
 // ============================== 3. UN SOLO TELEFONO ==============================
-let L = null;   // {ph:'setup'|'pass'|'show'|'play'|'end', cfg, n, names, sc, i, roles, x, start, tEnd}
+let L = null;   // {ph:'setup'|'pass'|'show'|'play'|'who'|'end', cfg, n, names, sc, i, roles, x, start, tEnd}
 function lNew(){
   const s = get('sg-imp-local') || {};
   const n = clamp(s.n | 0 || 4, MINP, MAXL);
@@ -198,6 +199,11 @@ function local(){
       sub('i-time', left ? mmss(left) : 'Tempo scaduto: votate!');
       if(!left && !L.rung){ L.rung = true; sfx('lap', 300); }
     }
+  } else if(L.ph === 'who'){
+    // prima solo il nome: l'impostore scoperto deve poter tentare la parola, che si vede nella schermata dopo
+    paint('Lw' + L.gid, `<div class="mgp i-mid"><p>${tot > 1 ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${L.imps.map(i => esc(L.play[i])).join(', ')}</div>
+      <p>Lo avevate scoperto? Allora ha un solo tentativo per indovinare la parola, a voce alta. Se ci riesce, vince lo stesso.</p>
+      <button class="btn b1" type="button" data-a="lword">Mostra la parola</button></div>`, true);
   } else {
     paint('Le' + L.gid + L.win, `<div class="mgp i-mid"><p>${tot > 1 ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${L.imps.map(i => esc(L.play[i])).join(', ')}</div>
       <p>La parola era <b>${esc(L.x.w)}</b></p></div>
@@ -257,8 +263,9 @@ function startVote(cand){ HS.cand = cand; HS.rn++; HS.vd = []; HX.votes = {}; ph
 function tally(){
   const n = {}; for(const v of Object.values(HX.votes)) n[v] = (n[v] || 0) + 1;
   const top = Math.max(0, ...Object.values(n)), best = Object.keys(n).filter(p => n[p] === top);
-  if(best.length === 1){
-    HS.out = best[0];
+  // un solo nome, oppure un pareggio tutto tra impostori: in entrambi i casi un impostore è scoperto
+  if(best.length === 1 || (best.length && best.every(p => HX.imps.includes(p)))){
+    HS.out = best[Math.floor(Math.random()*best.length)];
     if(HX.imps.includes(HS.out)) phase('guess', 60); else finish('imp', 'wrong');
   } else if(best.length && !HS.cand) startVote(best);         // pareggio: un solo ballottaggio
   else finish('imp', 'tie');
@@ -471,6 +478,16 @@ function net(){
 }
 const linkOf = c => location.origin + location.pathname + '#impostore-' + c.toLowerCase();
 
+// lo schermo resta acceso durante la partita (se il telefono dell'admin si blocca, si fermano tutti)
+let lock = null, lockWait = false, lockT = -1e9;
+function keepAwake(){
+  const want = isOpen && !document.hidden && !!(S || (view === 'local' && L && L.ph !== 'setup'));
+  if(!want){ if(lock){ lock.release().catch(() => {}); lock = null; } return; }
+  if(lock || lockWait || !navigator.wakeLock || performance.now() - lockT < 3000) return;
+  lockWait = true; lockT = performance.now();
+  navigator.wakeLock.request('screen').then(l => { lock = l; l.addEventListener('release', () => { if(lock === l) lock = null; }); }).catch(() => {}).finally(() => { lockWait = false; });
+}
+
 // ============================== PULSANTI ==============================
 function render(){
   if(!isOpen) return;
@@ -483,7 +500,7 @@ const A = {
   lstart(){ lStart(); }, lsetup(){ L.ph = 'setup'; },
   lshow(){ L.ph = 'show'; },
   lnext(){ L.i++; if(L.i < L.play.length) L.ph = 'pass'; else { L.ph = 'play'; L.tEnd = Date.now() + L.cfg.time*1000; sfx('score', 80); } },
-  lend(){ L.ph = 'end'; if(!L.cfg.comp) sfx('win'); }, lcrew(){ lWin('crew'); }, limp(){ lWin('imp'); },
+  lend(){ L.ph = 'who'; }, lword(){ L.ph = 'end'; if(!L.cfg.comp) sfx('win'); }, lcrew(){ lWin('crew'); }, limp(){ lWin('imp'); },
   create, join(){ join($('i-code').value); },
   copy(b){
     const no = () => { b.textContent = 'Copia a mano il link'; };
@@ -532,7 +549,7 @@ root.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.id === 
 
 // ============================== 6. COLLEGAMENTO CON IL SITO ==============================
 let isOpen = false;
-setInterval(render, 200);
+setInterval(() => { render(); keepAwake(); }, 200);
 setInterval(save, 1000);
 SG.VIEWS.impostore = {
   open(){

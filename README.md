@@ -10,6 +10,8 @@ ripetitore pubblico e gratuito (MQTT su WebSocket sicuro: broker.emqx.io, con br
 riserva), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
 I messaggi passano da server pubblici: non inserire dati personali nei nomi.
 
+Versione 13: correzioni a Impostore.
+
 Versione 12: nuovo gioco Impostore.
 
 Versione 6: uscita protetta (tasto indietro), ripresa della partita dopo il ricaricamento, Bacchette a due nastri in 4, Memory adattato allo schermo.
