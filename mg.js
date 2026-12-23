@@ -1,11 +1,15 @@
 // =====================================================================
 // SALA GIOCHI – minigiochi multiplayer (lobby comune + 6 giochi)
-// Come funziona: chi crea la stanza (host) calcola tutto il gioco e manda lo stato agli altri
-// circa 20 volte al secondo; gli altri mandano solo il loro pulsante (premuto/rilasciato).
+// Come funziona: chi crea la stanza (host) calcola la partita e manda lo stato agli altri circa 20 volte al secondo.
+// Per non avere scatti con la rete irregolare:
+//   - ogni telefono muove da solo il PROPRIO personaggio (nessun ritardo sul tasto) e ne manda la posizione all'host;
+//   - tutto il resto si mostra qualche centesimo di secondo dopo, scorrendo tra stati già ricevuti (vedi 'playout').
 // Mappa del file:
 //   - utilità di disegno, suoni, vibrazione, particelle
 //   - i 6 giochi: ognuno ha init (partenza), step (regole, solo sull'host), rank (classifica),
-//     draw (disegno su ogni telefono) e, se serve, frame/input (tempi misurati sul telefono)
+//     draw (disegno su ogni telefono) e, se serve, frame/input (tempi misurati sul telefono);
+//     dove ci si muove anche ent (elenco dei personaggi), local (il proprio personaggio, sul proprio telefono)
+//     e mixE (posizione di un personaggio tra due stati ricevuti)
 //   - RETE E LOBBY: stanza, colori, pronto, 3-2-1, rivincita, uscite e rientri
 //   - schermata di gioco, pulsante, schermata finale, ripresa dopo il ricaricamento
 // Per aggiungere un gioco: un nuovo oggetto come 'racers' e una voce in GM e nel catalogo di index.html.
@@ -93,10 +97,53 @@ function drawPT(x, dt){
 }
 function confetti(){ const cs = ['#ffd23f','#ff4a3d','#2f7bff','#34c26b','#ff9fb8','#fff']; for(let i = 0; i < 6; i++) later(i*120, () => { for(const c of cs) burst(rnd(100, W-100), rnd(40, 200), c, 8, 300, 1.8, 8, .8); }); }
 
-// smorzamento per chi non è host (lo stato arriva ~20 volte al secondo)
+// ---------- movimento fluido ----------
+// Gli stati arrivano dalla rete a intervalli irregolari. 'playout' li mette in fila con l'ora di chi li ha mandati e
+// li fa scorrere con un orologio regolare, un po' in ritardo: il ritardo si adatta da solo alla rete e l'orologio
+// accelera o rallenta poco alla volta, quindi non ci sono mai salti. Se i dati mancano si prosegue per un istante e poi ci si ferma, senza saltare.
+// oltre = per quanti ms si può proseguire a intuito quando i dati mancano
+function playout(oltre = 120){
+  let q = [], d = [], pt = null, last = 0, lo = 0, hi = 0, gap = 45, t0 = 0;
+  const P = {
+    at: 0,                                   // quando è arrivato l'ultimo stato
+    push(ts, s, now){
+      if(q.length && ts === q[q.length-1].ts) return;             // stesso stato già ricevuto
+      const off = now - ts;
+      if(d.length && Math.abs(off - d[d.length-1][1]) > 1500){ q = []; d = []; pt = null; }   // orologio nuovo (pagina ricaricata, telefono in standby)
+      if(q.length && ts <= q[q.length-1].ts) return;
+      if(!d.length) t0 = now;
+      q.push({ ts, s }); d.push([now, off]); P.at = now;
+      while(now - d[0][0] > 8000) d.shift();
+      while(q.length > 2 && q[1].ts < ts - 1500) q.shift();
+      lo = Infinity; hi = -Infinity; for(const e of d){ if(e[1] < lo) lo = e[1]; if(e[1] > hi) hi = e[1]; }
+      if(q.length > 1) gap += (clamp(ts - q[q.length-2].ts, 15, 120) - gap)*.1;
+    },
+    adv(now){
+      if(!q.length) return null;
+      const nw = q[q.length-1].ts, spread = Math.max(Math.min(hi - lo, 400), now - t0 < 3000 ? 70 : 0), target = now - lo - spread - gap - 15, dt = Math.min(250, now - last); last = now;
+      if(pt === null || (target - pt > 700 && nw - pt > 500)) pt = Math.min(target, nw);
+      else { const e = target - pt; pt += dt*(1 + clamp(e/600, -.15, .15)); }
+      pt = Math.min(pt, nw + oltre);
+      return P.look(pt);
+    },
+    // i due stati attorno all'istante T: a (prima), b (dopo, o null), f (quanto si è vicini a b), age (secondi dopo a)
+    look(T){
+      let i = q.length - 1; while(i > 0 && q[i].ts > T) i--;
+      const a = q[i], b = q[i+1] || null;
+      return { a: a.s, b: b && b.s, f: b ? clamp((T - a.ts)/(b.ts - a.ts), 0, 1) : 0, age: Math.max(0, T - a.ts)/1000, late: !b && T > a.ts };
+    },
+    get pt(){ return pt; }, get newest(){ return q[q.length-1]; }, get lo(){ return lo; }
+  };
+  return P;
+}
+const mix = (a, b, f, max=150) => Math.abs(b - a) > max ? (f < .5 ? a : b) : a + (b - a)*f;
+const mixA = (a, b, f) => { let d = (b - a) % TAU; if(d > Math.PI) d -= TAU; if(d < -Math.PI) d += TAU; return a + d*f; };
+
+// smorzamento: serve solo quando i dati sono mancati e si è dovuto indovinare (smk < 1), altrimenti non fa niente
 const SM = new Map();
-let isHostView = false;
-function sm(k, v){ if(isHostView) return v; const o = SM.get(k); if(o === undefined || Math.abs(o - v) > 150){ SM.set(k, v); return v; } const n = o + (v - o) * .5; SM.set(k, n); return n; }
+let isHostView = false, smk = 1;
+function sm(k, v){ if(isHostView) return v; const o = SM.get(k), n = o === undefined || smk >= 1 || Math.abs(o - v) > 150 ? v : o + (v - o)*smk; SM.set(k, n); return n; }
+function sma(k, v){ if(isHostView) return v; const o = SM.get(k), n = o === undefined || smk >= 1 ? v : mixA(o, v, smk); SM.set(k, n); return n; }
 
 // ---------- prestazioni ----------
 // Gli sfondi fissi (pista, spazio, cielo, semaforo…) si disegnano UNA volta in un'immagine alla risoluzione
@@ -124,7 +171,6 @@ function glow(x, X, Y, r, color){
     gr.addColorStop(0, color); gr.addColorStop(.45, color + '88'); gr.addColorStop(1, color + '00'); b.fillStyle = gr; b.fillRect(0, 0, r*4, r*4); GLOWS.set(k, c); }
   x.drawImage(c, X - r*2, Y - r*2);
 }
-function sma(k, v){ if(isHostView) return v; const o = SM.get(k); if(o === undefined){ SM.set(k, v); return v; } let d = v - o; while(d > Math.PI) d -= TAU; while(d < -Math.PI) d += TAU; const n = o + d * .35; SM.set(k, n); return n; }
 
 // =====================================================================
 // 1. MICRO SPEED RACERS
@@ -164,37 +210,47 @@ const racers = {
       return { c, x: base[0] + nx*slots[n][1] + Math.cos(a)*slots[n][0]*.3, y: base[1] + ny*slots[n][1] + Math.sin(a)*slots[n][0]*.3, a, v:0, i:idx, p: idx - TRN, off:0, done:0 };
     }) };
   },
+  ent: 'k',
+  // una macchina: la muove il telefono di chi la guida (E = dove vanno suoni ed effetti)
+  car(k, dt, b, on, E){
+    if(!k.done) k.rt = (k.rt || 0) + dt;
+    if(b && !k.done) k.a = (k.a + 3.1*dt) % TAU;
+    k.st = b && !k.done ? 1 : 0;
+    let [ni, d] = nearest(k.x, k.y, k.i);
+    if(d > HW + 30) [ni, d] = nearestAll(k.x, k.y);
+    let dd = ni - k.i; if(dd > TRN/2) dd -= TRN; if(dd < -TRN/2) dd += TRN;
+    // si conta solo l'avanzamento vero lungo la pista: tagliare il prato non regala giri
+    const lapBefore = Math.floor(k.p/TRN);
+    if(Math.abs(dd) <= 4) k.p += dd;
+    k.i = ni; k.off = d > HW ? 1 : 0;
+    const lapNow = Math.floor(k.p/TRN);
+    if(!k.done && lapNow > lapBefore && lapNow >= 1 && lapNow < LAPS) E.ev('lap', k.x, k.y);
+    const vmax = (k.done || !on) ? 0 : k.off ? 105 : 250;
+    k.v += clamp(vmax - k.v, -520*dt, 240*dt);
+    k.x = clamp(k.x + Math.cos(k.a)*k.v*dt, 14, W-14);
+    k.y = clamp(k.y + Math.sin(k.a)*k.v*dt, 14, H-14);
+    if(!k.done && k.p >= LAPS*TRN){ k.done = 1; k.ft = k.rt; E.ev('finish', k.x, k.y); }
+    if((k.x <= 14 || k.x >= W-14 || k.y <= 14 || k.y >= H-14) && k.v > 120){ k.v *= .5; E.ev('wall', k.x, k.y); }
+  },
+  // urto: ogni telefono sposta solo la macchina che sta guidando, di metà
+  bump(A, B){ const dx = B.x-A.x, dy = B.y-A.y, d = Math.hypot(dx,dy); if(d > 0 && d < 24){ const p = (24-d)/2; A.x -= dx/d*p; A.y -= dy/d*p; } },
+  local(g, k, dt, inp, E){ this.car(k, dt, inp.b, 1, E); for(const q of g.k) if(q.c !== k.c) this.bump(k, q); },
+  mixE(k, b, f, age){
+    if(b) return { ...k, x: mix(k.x, b.x, f), y: mix(k.y, b.y, f), a: mixA(k.a, b.a, f) };
+    const a = k.a + (k.st ? 3.1*age : 0); return { ...k, a, x: k.x + Math.cos(a)*k.v*age, y: k.y + Math.sin(a)*k.v*age };
+  },
   step(g, dt, I){
     g.t += dt;
     for(const k of g.k){
       const inp = I[k.c];
-      if(inp.b && !k.done) k.a = (k.a + 3.1*dt) % TAU;
-      k.st = inp.b && !k.done ? 1 : 0;   // sta sterzando (serve agli altri telefoni per disegnare la curva in modo fluido)
-      // compensazione del ritardo: la pressione/il rilascio sono avvenuti 'lat' secondi prima
-      if(inp.lat && !k.done && (inp.b ? 1 : 0) !== (k.pb || 0)) k.a = ((k.a + (inp.b ? 1 : -1)*3.1*inp.lat) % TAU + TAU) % TAU;
-      k.pb = inp.b ? 1 : 0;
-      let [ni, d] = nearest(k.x, k.y, k.i);
-      if(d > HW + 30) [ni, d] = nearestAll(k.x, k.y);
-      let dd = ni - k.i; if(dd > TRN/2) dd -= TRN; if(dd < -TRN/2) dd += TRN;
-      // si conta solo l'avanzamento vero lungo la pista: tagliare il prato non regala giri
-      const lapBefore = Math.floor(k.p/TRN);
-      if(Math.abs(dd) <= 4) k.p += dd;
-      k.i = ni; k.off = d > HW ? 1 : 0;
-      const lapNow = Math.floor(k.p/TRN);
-      if(!k.done && lapNow > lapBefore && lapNow >= 1 && lapNow < LAPS) ev(g, 'lap', k.x, k.y, k.c);
-      const vmax = (k.done || !inp.on) ? 0 : k.off ? 105 : 250;
-      k.v += clamp(vmax - k.v, -520*dt, 240*dt);
-      k.x = clamp(k.x + Math.cos(k.a)*k.v*dt, 14, W-14);
-      k.y = clamp(k.y + Math.sin(k.a)*k.v*dt, 14, H-14);
-      if(!k.done && k.p >= LAPS*TRN){ k.done = 1; g.fin.push(k.c); ev(g, 'finish', k.x, k.y, k.c); }
-      if((k.x <= 14 || k.x >= W-14 || k.y <= 14 || k.y >= H-14) && k.v > 120){ k.v *= .5; ev(g, 'wall', k.x, k.y, k.c); }
+      if(inp.la){ if(inp.o) take(g, k, inp); } else this.car(k, dt, inp.b, inp.on, hostE(g, k.c));
+      if(k.done && !g.fin.includes(k.c)) g.fin.push(k.c);
     }
+    // conta il tempo di gara misurato da chi guida: il ritardo di rete non toglie la vittoria a nessuno
+    const ft = c => g.k.find(k => k.c === c).ft || 0; g.fin.sort((a,b) => ft(a) - ft(b));
     g.pos = [...g.k].sort((a,b) => { const ia = g.fin.indexOf(a.c), ib = g.fin.indexOf(b.c);
       if(ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); return b.p - a.p; }).map(k => k.c);
-    for(let i = 0; i < g.k.length; i++) for(let j = i+1; j < g.k.length; j++){
-      const A = g.k[i], B = g.k[j], dx = B.x-A.x, dy = B.y-A.y, d = Math.hypot(dx,dy);
-      if(d > 0 && d < 24){ const p = (24-d)/2, ux = dx/d, uy = dy/d; A.x -= ux*p; A.y -= uy*p; B.x += ux*p; B.y += uy*p; }
-    }
+    for(const A of g.k) if(!I[A.c].la) for(const B of g.k) if(A !== B) this.bump(A, B);
     if(g.fin.length && !g.endT) g.endT = g.t + 2;
     if(!g.endT && g.t >= RACE_MAX) g.endT = g.t;
     return g.endT && g.t >= g.endT;
@@ -235,11 +291,7 @@ const racers = {
     order.forEach((c,i) => { const k = g.k.find(q => q.c === c); chip(x, 315, 226 - (n-2)*20 + i*46, 330, c, `${i+1}° ${C.nm(c)}`, k.done ? 'FINE' : `${Math.min(LAPS, Math.max(1, Math.floor(k.p/TRN)+1))}/${LAPS}`, c === C.me); });
     // macchinine
     for(const k of g.k){
-      // movimento fluido: tra un aggiornamento e l'altro la macchina continua con la sua velocità e la sua sterzata
-      // (lo smorzamento si applica alla posizione finale, non a quella vecchia: altrimenti la macchina va avanti e indietro)
-      // la propria macchina si mostra "in anticipo" (risponde subito al tasto), quelle degli altri dove sono adesso
-      const ah = k.c === C.me ? C.ahead : C.age, steer = k.done ? 0 : (k.c === C.me ? C.b : k.st), A = sma('ra'+k.c, k.a + (steer ? 3.1*ah : 0));
-      const X = sm('rx'+k.c, k.x + Math.cos(A)*k.v*ah), Y = sm('ry'+k.c, k.y + Math.sin(A)*k.v*ah);
+      const A = k.lo ? k.a : sma('ra'+k.c, k.a), X = k.lo ? k.x : sm('rx'+k.c, k.x), Y = k.lo ? k.y : sm('ry'+k.c, k.y);
       if(k.off && k.v > 60 && Math.random() < .5) PT.push({ x:X - Math.cos(A)*16, y:Y - Math.sin(A)*16, vx:rnd(-30,30), vy:rnd(-30,30), l:.5, m:.5, c:'#8d6e3f', s:7, g:0 });
       x.save(); x.translate(X, Y); x.rotate(A);
       x.fillStyle = 'rgba(0,0,0,.25)'; rr(x, -15, -7, 34, 20, 7); x.fill();
@@ -250,8 +302,9 @@ const racers = {
       x.restore();
       if(k.c === C.me){ x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.arc(X, Y, 27, 0, TAU); x.stroke(); tu(x, X, Y - 40); }
     }
-    if(g.fin.length) outlined(x, `${C.nm(g.fin[0]).toUpperCase()} VINCE!`, 480, 120, 40, COL[g.fin[0]].c);
-    else if(g.endT) outlined(x, 'TEMPO SCADUTO!', 480, 120, 40, '#ffd23f');
+    // mezzo secondo di attesa: un arrivo quasi contemporaneo può ancora essere in viaggio sulla rete
+    if(g.fin.length && g.t > g.endT - 1.5) outlined(x, `${C.nm(g.fin[0]).toUpperCase()} VINCE!`, 480, 120, 40, COL[g.fin[0]].c);
+    else if(g.endT && !g.fin.length) outlined(x, 'TEMPO SCADUTO!', 480, 120, 40, '#ffd23f');
   }
 };
 
@@ -259,6 +312,17 @@ const racers = {
 // 2. SPACE PONG
 // =====================================================================
 const PH = 96, PW = 26, BR = 11, GOAL = 5;
+// pallina dopo t secondi, rimbalzi sui bordi alto e basso compresi (stesso calcolo su tutti i telefoni)
+function fly(b, t){
+  const y0 = BR + 4, y1 = H - BR - 4; let y = b.y + b.vy*t, vy = b.vy;
+  for(let n = 0; n < 8 && (y < y0 || y > y1); n++){ y = y < y0 ? 2*y0 - y : 2*y1 - y; vy = -vy; }
+  return { x: b.x + b.vx*t, y: clamp(y, y0, y1), vx: b.vx, vy };
+}
+let BH = [];   // solo host: ultimi istanti della pallina
+const faceX = p => p.x + (p.s === 'L' ? 1 : -1)*(PW/2 + BR);
+const toward = (p, b) => p.s === 'L' ? b.vx < 0 : b.vx > 0;
+const past = (p, x) => p.s === 'L' ? faceX(p) - x : x - faceX(p);      // di quanto x ha superato l'UFO
+function bounce(p, b, py){ const sp = Math.min(760, Math.hypot(b.vx, b.vy) * 1.06), ang = clamp((b.y - py)/(PH/2), -1, 1) * .9; return { x: faceX(p), y: b.y, vx: (p.s === 'L' ? 1 : -1)*sp*Math.cos(ang), vy: sp*Math.sin(ang) }; }
 const STARS = Array.from({length:90}, (_,i) => [(i*137.5) % W, (i*71.3 + (i*i)%97) % H, 1 + (i%3)*.6]);
 const pong = {
   title:'Space Pong', btn:'SALI',
@@ -272,26 +336,92 @@ const pong = {
     right.forEach((c,i) => pd.push({ c, s:'R', x: i ? 760 : 900, y:270 }));
     return { t:0, pd, b:{x:480,y:270,vx:0,vy:0}, sc:[0,0], sv:1.4, sd: Math.random() < .5 ? -1 : 1, endT:0, L:left, R:right };
   },
+  ent: 'pd',
+  ufo(p, dt, b, on){ p.vy = on ? (b ? -420 : 420) : 0; p.y = clamp(p.y + p.vy*dt, PH/2 + 6, H - PH/2 - 6); },
+  local(g, p, dt, inp){ this.ufo(p, dt, inp.b, 1); },
+  mixE(p, b, f, age){ return { ...p, y: b ? mix(p.y, b.y, f) : clamp(p.y + (p.vy || 0)*age, PH/2 + 6, H - PH/2 - 6) }; },
+  // La pallina per chi si unisce. È prevedibile finché nessuno la tocca, quindi quando arriva verso di me la mostro
+  // in anticipo (così la respingo al momento giusto) e quando si allontana torno piano all'ora degli altri.
+  // Se la colpisco lo decide il mio telefono, che manda all'host punto e istante del colpo (o.hit).
+  ball(v, me, o, L, P, now, dt, rtt){
+    const N = P.newest, own = o && v.g.pd.find(p => p.c === me);
+    const at = T => {
+      const s = P.look(T), A = s.a; if(A.gid !== v.gid || !A.g) return null;
+      const g = A.g, h = L.ph;
+      if(h && T >= h.t){ if((g.hq || 0) >= h.q || (g.pn || 0) !== h.pn || N.ts > h.t + 1200) L.ph = null; else return { ...fly(h, (T - h.t)/1000), q: h.q, pn: h.pn }; }
+      const base = { q: g.hq || 0, pn: g.pn || 0, sv: g.sv > 0 || !!g.endT };
+      // ultimo colpo (o battuta) noto: anche se si è saputo dopo, la pallina è partita da quel punto e in quell'istante
+      const z = N.s.gid === v.gid && N.s.g && N.s.g.lh;
+      if(z && z.pn === base.pn && T >= z.t && (z.q > base.q || base.sv && !g.endT)) return { ...fly(z, (T - z.t)/1000), q: z.q, pn: z.pn };
+      if(base.sv) return { ...g.b, vx: 0, vy: 0, ...base };
+      return { ...fly(g.b, Math.min(s.age, .5)), ...base };
+    };
+    if(L.bt == null) L.bt = P.pt;
+    const pre = L.bl, bt0 = L.bt;
+    if(!pre || pre.sv) L.bt = P.pt;
+    else {
+      const mine = own && toward(own, pre), left = v.g.pd.filter(p => toward(p, pre)).map(p => -past(p, pre.x)).filter(d => d > 0);
+      const target = mine ? now - P.lo + Math.min(rtt || 80, 500) + 30 : P.pt - (v.g.pd.some(p => p.la && p.c !== me && toward(p, pre)) ? 60 : 0);
+      const rem = Math.max(120, (left.length ? Math.max(...left) : 0)/Math.max(100, Math.abs(pre.vx))*1000);
+      L.bt = Math.min(L.bt + dt*1000*(1 + clamp((target - L.bt)/rem, -.45, .8)), N.ts + 450);
+    }
+    let b = at(L.bt);
+    if(b && own && pre && !b.sv && !L.ph && b.pn === pre.pn && toward(own, b) && past(own, pre.x) <= 2 && past(own, b.x) > 0 && Math.abs(b.y - o.y) <= PH/2 + BR + 4){
+      const n = bounce(own, b, o.y);
+      L.ph = o.hit = { q: b.q + 1, pn: b.pn, t: Math.round(L.bt), ...n }; b = { ...n, q: b.q + 1, pn: b.pn };
+      onFx([0, 'hit', b.x, b.y, me], me);
+    }
+    if(b && !L.ph && this.waits(v.g, me, pre, b, L, dt)){ L.bt = bt0; b = pre; }
+    else if(b && pre && !pre.sv && !b.sv && b.pn === pre.pn){
+      // la credevo passata e invece è stata respinta: riparte dall'UFO, e il piccolo scarto si riassorbe in un decimo di secondo
+      const z = N.s.g && N.s.g.lh; if(b.q > pre.q && z && z.q === b.q && !L.ph && L.bt - z.t > 60){ L.bt = z.t + 20; b = at(L.bt) || b; }
+      const e = fly(pre, Math.max(0, L.bt - bt0)/1000), k = Math.exp(-dt*12);
+      if(Math.hypot(e.x - b.x, e.y - b.y) > 30){ b.ox = pre.x + (pre.ox || 0) - b.x; b.oy = pre.y + (pre.oy || 0) - b.y; } else if(pre.ox){ b.ox = pre.ox*k; b.oy = pre.oy*k; }
+    }
+    return L.bl = b;
+  },
+  // La pallina sul telefono dell'host: verso un UFO mosso da un altro telefono rallenta appena (fino a 0,22 s dietro la
+  // partita), così la conferma del colpo arriva prima che la si veda passare oltre; tornando verso l'host recupera.
+  hostBall(g, L, dt){
+    const pre = L.bl; if(!pre || g.sv > 0 || !BH.length){ L.lag = 0; return L.bl = { ...g.b, sv: 1 }; }
+    const rem = Math.max(.12, Math.max(0, ...g.pd.filter(p => toward(p, pre)).map(p => -past(p, pre.x)))/Math.max(100, Math.abs(pre.vx)));
+    const want = g.pd.some(p => p.la && toward(p, pre)) ? .22 : 0;
+    L.lag = clamp((L.lag || 0) + dt*clamp((want - (L.lag || 0))/rem, -.6, .6), 0, .6);
+    const T = clk - L.lag*1000; let i = BH.length - 1; while(i > 0 && BH[i].t > T) i--;
+    const b = { ...fly(BH[i], Math.max(0, T - BH[i].t)/1000), pn: g.pn || 0 };
+    if(this.waits(g, L.me, pre, b, L, dt)){ L.lag += dt; return pre; }
+    return L.bl = b;
+  },
+  // La pallina è arrivata sull'UFO di un altro telefono e il colpo non è ancora confermato: la si fa aspettare lì
+  // (al massimo 0,3 s) invece di mostrarla mentre lo attraversa e poi farla saltare indietro.
+  waits(g, me, pre, b, L, dt){
+    if(!pre || !b || pre.sv || b.sv || (pre.pn || 0) !== (b.pn || 0) || Math.sign(pre.vx) !== Math.sign(b.vx)) return (L.hold = 0, false);
+    for(const p of g.pd) if(p.c !== me && toward(p, b) && past(p, pre.x) <= 0 && past(p, b.x) > 0 && Math.abs(b.y - p.y) <= PH/2 + BR + 14 && (L.hold || 0) < .3){ L.hold = (L.hold || 0) + dt; return true; }
+    L.hold = 0; return false;
+  },
   step(g, dt, I){
     g.t += dt;
-    for(const p of g.pd){ const i = I[p.c]; const vy = i.on ? (i.b ? -420 : 420) : 0; p.y = clamp(p.y + vy*dt, PH/2 + 6, H - PH/2 - 6); p.vy = vy; }
+    for(const p of g.pd) p.la = I[p.c].la ? 1 : 0;
+    for(const p of g.pd){ const i = I[p.c]; if(!i.la) this.ufo(p, dt, i.b, i.on); else if(i.o){ p.y = i.o.y; p.vy = i.o.vy; } }
     if(g.endT) return g.t >= g.endT;
-    const b = g.b;
-    if(g.sv > 0){ g.sv -= dt; b.x = 480; b.y = 270; if(g.sv <= 0){ b.vx = g.sd*340; b.vy = rnd(-1,1)*200; } return false; }
-    const px = b.x; b.x += b.vx*dt; b.y += b.vy*dt;
-    if(b.y < BR + 4){ b.y = BR + 4; b.vy = Math.abs(b.vy); ev(g, 'wall', b.x, b.y); }
-    if(b.y > H - BR - 4){ b.y = H - BR - 4; b.vy = -Math.abs(b.vy); ev(g, 'wall', b.x, b.y); }
-    const hit = (p, dir, py = p.y) => { const sp = Math.min(760, Math.hypot(b.vx, b.vy) * 1.06), ang = clamp((b.y - py)/(PH/2), -1, 1) * .9; b.vx = dir*sp*Math.cos(ang); b.vy = sp*Math.sin(ang); g.ht = (g.ht || 0) + 1; ev(g, 'hit', b.x, b.y, p.c); };
+    if(g.sv > 0){ g.sv -= dt; g.b.x = 480; g.b.y = 270; BH = []; if(g.sv <= 0){ g.b.vx = g.sd*340; g.b.vy = rnd(-1,1)*200; g.lh = { t: I.clk, ...g.b, q: g.hq || 0, pn: g.pn || 0 }; } return false; }
+    const hit = (p, n, h) => { g.lh = { t: I.clk, ...(h || n), q: (g.hq || 0) + 1, pn: g.pn || 0 }; g.b = n; g.ht = (g.ht || 0) + 1; g.hq = (g.hq || 0) + 1; ev(g, 'hit', n.x, n.y, p.c); };
+    const px = g.b.x, vy0 = g.b.vy; g.b = fly(g.b, dt);
+    if(Math.sign(vy0) !== Math.sign(g.b.vy) && vy0) ev(g, 'wall', g.b.x, g.b.y);
     for(const p of g.pd){
-      // compensazione del ritardo: dove si trova davvero l'UFO di chi gioca da remoto
-      const ip = I[p.c], py = ip && ip.on && ip.lat ? clamp(p.y + (ip.b ? -420 : 420)*ip.lat, PH/2 + 6, H - PH/2 - 6) : p.y;
-      // per chi gioca da remoto un piccolo margine in più, proporzionale al ritardo
-      if(Math.abs(b.y - py) > PH/2 + BR + (ip && ip.lat ? Math.min(30, 150*ip.lat) : 0)) continue;
-      if(p.s === 'L' && b.vx < 0 && px - BR >= p.x + PW/2 - 2 && b.x - BR < p.x + PW/2){ b.x = p.x + PW/2 + BR; hit(p, 1, py); }
-      else if(p.s === 'R' && b.vx > 0 && px + BR <= p.x - PW/2 + 2 && b.x + BR > p.x - PW/2){ b.x = p.x - PW/2 - BR; hit(p, -1, py); }
+      const i = I[p.c], b = g.b; if(!toward(p, b)) continue;
+      if(i.la){
+        // colpo deciso sul telefono di chi gioca: la pallina riparte da quel punto e da quell'istante
+        const h = i.raw && i.raw.hit, late = h ? (I.clk - h.t)/1000 : -1;
+        if(h && h.q === (g.hq || 0) + 1 && h.pn === (g.pn || 0) && late >= 0 && late < 1){ BH = BH.filter(e => e.t < h.t); BH.push({ ...h }); hit(p, fly(h, late), h); }
+      } else if(Math.abs(b.y - p.y) <= PH/2 + BR && past(p, px) <= 2 && past(p, b.x) > 0) hit(p, bounce(p, b, p.y));
     }
-    const point = side => { ev(g, 'score', side ? 40 : W-40, clamp(b.y, 40, H-40), (side ? g.R : g.L)[0]); g.sc[side]++; g.sv = 1.3; g.sd = side === 0 ? 1 : -1; b.x = 480; b.y = 270; g.ht = 0; if(g.sc[side] >= GOAL) g.endT = g.t + 1.6; };
-    if(b.x < -30) point(1); else if(b.x > W + 30) point(0);
+    const b = g.b;
+    const point = side => { ev(g, 'score', side ? 40 : W-40, clamp(b.y, 40, H-40), (side ? g.R : g.L)[0]); g.sc[side]++; g.pn = (g.pn || 0) + 1; g.sv = 1.3; g.sd = side === 0 ? 1 : -1; g.b = { x:480, y:270, vx:0, vy:0 }; g.ht = 0; if(g.sc[side] >= GOAL) g.endT = g.t + 1.6; };
+    BH.push({ t: I.clk, ...b }); if(BH.length > 90) BH.shift();
+    // se difende un altro telefono si aspetta un attimo in più: il suo colpo può essere ancora in viaggio
+    const wait = g.pd.some(p => I[p.c].la && toward(p, b)) ? Math.abs(b.vx)*.45 : 0;
+    if(b.x < -30 - wait) point(1); else if(b.x > W + 30 + wait) point(0);
     return false;
   },
   rank(g){
@@ -310,10 +440,7 @@ const pong = {
     g.R.forEach((c,i) => chip(x, W-250, 10 + i*46, 220, c, C.nm(c), '', c === C.me));
     txt(x, `primo a ${GOAL}`, 480, 96, 18, 'rgba(255,255,255,.6)', 'center', 'Rubik');
     for(const p of g.pd){
-      // il proprio UFO si vede subito dove andrà (senza aspettare il ritardo di rete)
-      const own = p.c === C.me && !isHostView && C.lat;
-      const Y = sm('py'+p.c, clamp(p.y + (own ? (C.b ? -420 : 420)*C.ahead : (p.vy || 0)*C.age), PH/2 + 6, H - PH/2 - 6)), X = p.x, side = p.s === 'L' ? -1 : 1;
-      (C.L.pY || (C.L.pY = {}))[p.c] = Y;
+      const Y = p.lo ? p.y : sm('py'+p.c, p.y), X = p.x, side = p.s === 'L' ? -1 : 1;
       x.save(); x.translate(X, Y);
       x.fillStyle = 'rgba(205,238,255,.85)'; x.beginPath(); x.ellipse(side*8, 0, 10, 24, 0, 0, TAU); x.fill();
       x.fillStyle = COL[p.c].c; x.beginPath(); x.ellipse(0, 0, PW/2 + 2, PH/2, 0, 0, TAU); x.fill();
@@ -322,17 +449,8 @@ const pong = {
       x.restore();
       if(p.c === C.me){ x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.ellipse(X, Y, PW/2 + 10, PH/2 + 10, 0, 0, TAU); x.stroke(); tu(x, X, Y - PH/2 - 24); }
     }
-    const ahead = g.sv <= 0 && !g.endT ? C.age : 0;   // pallina mostrata dove si trova adesso (secondo l'host)
-    let ex = g.b.x + g.b.vx*ahead;
-    // la pallina "in anticipo" non deve attraversare un UFO: il rimbalzo lo decide l'host, qui si aspetta
-    for(const p of g.pd){ const f = p.x + (p.s === 'L' ? 1 : -1)*(PW/2 + BR), py = (C.L.pY && C.L.pY[p.c]) || p.y;
-      if(Math.abs(g.b.y - py) > PH/2 + BR) continue;
-      if(p.s === 'L' && g.b.vx < 0 && g.b.x >= f && ex < f) ex = f;
-      if(p.s === 'R' && g.b.vx > 0 && g.b.x <= f && ex > f) ex = f; }
-    // sui bordi alto/basso la pallina rimbalza anche nella previsione (non resta attaccata al bordo)
-    let ey = g.b.y + g.b.vy*ahead; const y0 = BR + 4, y1 = H - BR - 4;
-    if(ey < y0) ey = Math.min(y1, 2*y0 - ey); else if(ey > y1) ey = Math.max(y0, 2*y1 - ey);
-    const bx = sm('bx', ex), by = sm('by', ey), tr = C.L.trail || (C.L.trail = []);
+    const B = C.ball || g.b, bx = B.x + (B.ox || 0), by = B.y + (B.oy || 0), tr = C.L.trail || (C.L.trail = []);
+    if(tr.length && Math.abs(tr[tr.length-1][0] - bx) > 150) tr.length = 0;
     if(g.sv > 0) tr.length = 0; else { tr.push([bx, by]); if(tr.length > 10) tr.shift(); }
     tr.forEach(([X, Y], i) => { x.globalAlpha = i/tr.length*.35; x.fillStyle = '#ffd23f'; x.beginPath(); x.arc(X, Y, BR*(.4 + i/tr.length*.6), 0, TAU); x.fill(); }); x.globalAlpha = 1;
     glow(x, bx, by, 14, '#ffd23f'); x.fillStyle = '#ffe98a'; x.beginPath(); x.arc(bx, by, BR, 0, TAU); x.fill();
@@ -503,6 +621,41 @@ const pigs = {
   help:'Il maialino vola avanti e indietro. Rilascia il pulsante per tuffarlo: più centri il bersaglio, più punti. Hai 5 tuffi.',
   init(pl){ return { t:0, endT:0, ro:[0, 150, 60], cl:1.4, cr:2.6, cb:[], pp:[],
     p: pl.map((c,i) => ({ c, x: 120 + i*220, y: 88 + (i%2)*24, d: i%2 ? -1 : 1, st:'f', vy:0, vx:0, t:0, u:0, pts:0, ri:0, tk:0, ox:0 })) }; },
+  ent: 'p',
+  // un maialino: lo muove il telefono di chi gioca, contro i bersagli che vede in quel momento
+  pig(g, p, dt, rel, E){
+    const respawn = () => { p.st = 'f'; p.y = 88 + (g.p.findIndex(q => q.c === p.c)%2)*24; p.vy = 0; p.x = clamp(p.x, 60, W-60); };
+    if(p.st === 'f'){
+      p.x += p.d*230*dt; if(p.x < 50){ p.x = 50; p.d = 1; } if(p.x > W-50){ p.x = W-50; p.d = -1; }
+      p.id = (p.id || 0) + dt;
+      // se un giocatore non tuffa per 9 secondi il maialino si tuffa da solo, così la partita finisce sempre
+      if(p.u < DIVES && (rel || p.id > 9)){ p.st = 'v'; p.vy = 80; p.u++; p.id = 0; E.ev('dive', p.x, p.y); }
+    } else if(p.st === 'v'){
+      const py = p.y; p.vy += 1100*dt; p.y += p.vy*dt;
+      if(CRATES.some((cx,i) => Math.abs(p.x - cx) < 40 && Math.abs(p.y - crateY(g,i)) < 40) || g.cb.some(b => Math.hypot(b[0]-p.x, b[1]-p.y) < 30)){
+        p.st = 'h'; p.t = 0; p.vx = p.x < W/2 ? -200 : 200; p.vy = -250; E.pp(p.x, p.y, 'BOOM!'); E.ev('boom', p.x, p.y); return;
+      }
+      for(let ri = 0; ri < RAILS.length && p.st === 'v'; ri++){
+        const ry = RAILS[ri].y; if(!(py < ry && p.y >= ry)) continue;
+        for(let k = 0; k < RAILS[ri].n; k++){ const tx = railX(g, ri, k), dx = Math.abs(p.x - tx);
+          if(dx < TR){ const pts = dx < 7 ? 10 : dx < 16 ? 5 : dx < 26 ? 3 : 1;
+            p.pts += pts; p.st = 's'; p.t = 0; p.ri = ri; p.tk = k; p.ox = p.x - tx; p.y = ry - 22; E.pp(p.x, ry - 50, '+' + pts); E.ev(pts >= 10 ? 'score' : 'target', p.x, ry); break; } }
+      }
+      if(p.st === 'v' && p.y > H - 30){ p.st = 'w'; p.t = 0; E.pp(p.x, H - 60, 'SPLASH'); E.ev('splash', p.x, H - 30); }
+    } else if(p.st === 's'){ p.t += dt; p.x = railX(g, p.ri, p.tk) + p.ox; if(p.t > 1) respawn(); }
+    else if(p.st === 'h'){ p.t += dt; p.vy += 900*dt; p.x += p.vx*dt; p.y += p.vy*dt; if(p.t > 1.1) respawn(); }
+    else if(p.st === 'w'){ p.t += dt; if(p.t > .9) respawn(); }
+  },
+  // il mondo (bersagli, casse, palle di cannone) 'age' secondi dopo lo stato ricevuto
+  world(g, age){ return { ...g, t: g.t + age, ro: g.ro.map((o, i) => o + RAILS[i].v*age), cb: g.cb.map(b => [b[0] + b[2]*age, b[1], b[2]]) }; },
+  local(g, p, dt, inp, E){ this.pig(g, p, dt, inp.release, E); },
+  mixE(p, b, f, age){
+    if(b) return { ...p, x: mix(p.x, b.x, f), y: mix(p.y, b.y, f, 100), t: p.st === b.st ? mix(p.t, b.t, f, .5) : p.t };
+    if(p.st === 'f') return { ...p, x: clamp(p.x + p.d*230*age, 50, W-50) };
+    if(p.st === 'v') return { ...p, y: p.y + p.vy*age + 550*age*age };
+    if(p.st === 'h') return { ...p, x: p.x + p.vx*age, y: p.y + p.vy*age + 450*age*age, t: p.t + age };
+    return p;
+  },
   step(g, dt, I){
     g.t += dt;
     RAILS.forEach((r,i) => g.ro[i] += r.v*dt);
@@ -511,40 +664,15 @@ const pigs = {
     if(g.cr <= 0){ g.cr = rnd(2, 3); g.cb.push([W-30, rnd(290, 330), -310]); }
     g.cb.forEach(b => b[0] += b[2]*dt); g.cb = g.cb.filter(b => b[0] > -30 && b[0] < W+30);
     g.pp.forEach(p => { p[3] += dt; p[1] -= 40*dt; }); g.pp = g.pp.filter(p => p[3] < 1.2);
-    const respawn = p => { p.st = 'f'; p.y = 88 + (g.p.indexOf(p)%2)*24; p.vy = 0; p.x = clamp(p.x, 60, W-60); };
-    for(const p of g.p){
-      const inp = I[p.c];
-      if(p.st === 'f'){
-        p.x += p.d*230*dt; if(p.x < 50){ p.x = 50; p.d = 1; } if(p.x > W-50){ p.x = W-50; p.d = -1; }
-        p.id = (p.id || 0) + dt;
-        // se un giocatore non tuffa per 9 secondi il maialino si tuffa da solo, così la partita finisce sempre
-        if(p.u < DIVES && ((inp.release && inp.on) || p.id > 9)){
-          // compensazione del ritardo: il giocatore remoto ha visto il maialino un po' indietro
-          if(inp.release && inp.lat) p.x = clamp(p.x - p.d*230*Math.min(.5, inp.lat*2), 50, W-50);
-          p.st = 'v'; p.vy = 80; p.u++; p.id = 0; ev(g, 'dive', p.x, p.y, p.c); }
-      } else if(p.st === 'v'){
-        const py = p.y; p.vy += 1100*dt; p.y += p.vy*dt;
-        if(CRATES.some((cx,i) => Math.abs(p.x - cx) < 40 && Math.abs(p.y - crateY(g,i)) < 40) || g.cb.some(b => Math.hypot(b[0]-p.x, b[1]-p.y) < 30)){
-          p.st = 'h'; p.t = 0; p.vx = p.x < W/2 ? -200 : 200; p.vy = -250; g.pp.push([p.x, p.y, 'BOOM!', 0]); ev(g, 'boom', p.x, p.y, p.c); continue;
-        }
-        for(let ri = 0; ri < RAILS.length && p.st === 'v'; ri++){
-          const ry = RAILS[ri].y; if(!(py < ry && p.y >= ry)) continue;
-          for(let k = 0; k < RAILS[ri].n; k++){ const tx = railX(g, ri, k), dx = Math.abs(p.x - tx);
-            if(dx < TR){ const pts = dx < 7 ? 10 : dx < 16 ? 5 : dx < 26 ? 3 : 1;
-              p.pts += pts; p.st = 's'; p.t = 0; p.ri = ri; p.tk = k; p.ox = p.x - tx; p.y = ry - 22; g.pp.push([p.x, ry - 50, '+' + pts, 0]); ev(g, pts >= 10 ? 'score' : 'target', p.x, ry, p.c); break; } }
-        }
-        if(p.st === 'v' && p.y > H - 30){ p.st = 'w'; p.t = 0; g.pp.push([p.x, H - 60, 'SPLASH', 0]); ev(g, 'splash', p.x, H - 30, p.c); }
-      } else if(p.st === 's'){ p.t += dt; p.x = railX(g, p.ri, p.tk) + p.ox; if(p.t > 1) respawn(p); }
-      else if(p.st === 'h'){ p.t += dt; p.vy += 900*dt; p.x += p.vx*dt; p.y += p.vy*dt; if(p.t > 1.1) respawn(p); }
-      else if(p.st === 'w'){ p.t += dt; if(p.t > .9) respawn(p); }
-    }
+    for(const p of g.p){ const inp = I[p.c];
+      if(inp.la){ if(inp.o) take(g, p, inp); } else this.pig(g, p, dt, inp.release && inp.on, hostE(g, p.c)); }
     const act = g.p.filter(p => I[p.c].on);
     if(!g.endT && act.every(p => p.u >= DIVES && p.st === 'f')) g.endT = g.t + 1;
     return g.endT && g.t >= g.endT;
   },
   rank(g){ return places([...g.p].sort((a,b) => b.pts - a.pts), p => p.pts, p => `${p.pts} punt${p.pts === 1 ? 'o' : 'i'}`); },
   draw(x, g, C){
-    const age = C.age, t = g.t + age, ro = g.ro.map((o, i) => o + RAILS[i].v*age);   // posizioni "adesso"
+    const { t, ro } = g;
     x.drawImage(layer('pigs', b => {
       const sky = b.createLinearGradient(0,0,0,H); sky.addColorStop(0,'#6cc4ff'); sky.addColorStop(1,'#d6f1ff'); b.fillStyle = sky; b.fillRect(0,0,W,H);
       b.fillStyle = 'rgba(255,255,255,.8)'; [[150,120],[520,95],[820,140]].forEach(([a,c]) => { b.beginPath(); b.arc(a,c,26,0,TAU); b.arc(a+30,c-8,32,0,TAU); b.arc(a+62,c,24,0,TAU); b.fill(); });
@@ -555,7 +683,7 @@ const pigs = {
     }), 0, 0, W, H);
     x.fillStyle = '#4fa3db'; for(let i = 0; i < W; i += 40){ x.beginPath(); x.arc(i + (t*30)%40, H-32, 14, Math.PI, 0); x.fill(); }
     RAILS.forEach((r, ri) => {
-      for(let k = 0; k < r.n; k++){ const X = sm(`t${ri}_${k}`, railX({ ro }, ri, k));
+      for(let k = 0; k < r.n; k++){ const X = railX(g, ri, k);
         sprite(x, 'target', X, r.y + TR/2, 2*TR + 6, 3*TR + 6, b => {
           b.translate(0, -TR/2);                                   // centro del bersaglio
           b.fillStyle = '#6b431f'; b.fillRect(-4, 0, 8, TR);       // palo sotto il bersaglio
@@ -563,18 +691,12 @@ const pigs = {
           b.strokeStyle = '#1b1b2f'; b.lineWidth = 2.5; b.beginPath(); b.arc(0, 0, TR, 0, TAU); b.stroke(); }); }
     });
     CRATES.forEach((cx,i) => { const cy = crateY({ t }, i); x.fillStyle = '#b8783a'; rr(x, cx-22, cy-22, 44, 44, 5); x.fill(); x.strokeStyle = '#6b431f'; x.lineWidth = 4; x.stroke(); x.beginPath(); x.moveTo(cx-18,cy-18); x.lineTo(cx+18,cy+18); x.moveTo(cx+18,cy-18); x.lineTo(cx-18,cy+18); x.stroke(); });
-    x.fillStyle = '#1b1b2f'; g.cb.forEach(b => { x.beginPath(); x.arc(b[0] + b[2]*age, b[1], 12, 0, TAU); x.fill(); });
+    x.fillStyle = '#1b1b2f'; g.cb.forEach(b => { x.beginPath(); x.arc(b[0], b[1], 12, 0, TAU); x.fill(); });
     const mine = g.p.find(p => p.c === C.me);
-    // posizione "adesso" del maialino, con le stesse regole dell'host: rimbalzo sui bordi, caduta, giro sul bersaglio
-    const pigX = p => {
-      if(p.st === 'f'){ let X = p.x + p.d*230*age; if(X < 50) X = 100 - X; else if(X > W-50) X = 2*(W-50) - X; return clamp(X, 50, W-50); }
-      if(p.st === 's') return railX({ ro }, p.ri, p.tk) + p.ox;       // resta attaccato al bersaglio che scorre
-      if(p.st === 'h') return p.x + p.vx*age;
-      return p.x; };
-    const pigY = p => p.st === 'v' ? p.y + p.vy*age + 550*age*age : p.st === 'h' ? p.y + p.vy*age + 450*age*age : p.y;
-    if(mine && mine.st === 'f' && mine.u < DIVES){ const X = sm('px'+mine.c, pigX(mine)); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 3; x.setLineDash([6,10]); x.beginPath(); x.moveTo(X, mine.y + 26); x.lineTo(X, H - 34); x.stroke(); x.setLineDash([]); }
+    const pigX = p => p.lo ? p.x : p.st === 's' ? railX(g, p.ri, p.tk) + p.ox : sm('px'+p.c, p.x);   // sul bersaglio resta attaccato
+    if(mine && mine.st === 'f' && mine.u < DIVES){ const X = pigX(mine); x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 3; x.setLineDash([6,10]); x.beginPath(); x.moveTo(X, mine.y + 26); x.lineTo(X, H - 34); x.stroke(); x.setLineDash([]); }
     for(const p of g.p){
-      const X = sm('px'+p.c, pigX(p)), Y = sm('py'+p.c, pigY(p));
+      const X = pigX(p), Y = p.lo ? p.y : sm('py'+p.c, p.y);
       x.save(); x.translate(X, Y); x.rotate(p.st === 'v' ? Math.PI/2 : p.st === 'h' ? p.t*12 : 0); x.scale(p.d < 0 && p.st === 'f' ? -1 : 1, 1);
       x.fillStyle = '#ff9fb8'; x.strokeStyle = '#1b1b2f'; x.lineWidth = 3;
       x.beginPath(); x.ellipse(0, 0, 28, 20, 0, 0, TAU); x.fill(); x.stroke();
@@ -607,6 +729,20 @@ const sushi = {
     const ch = pl.map((c,i) => { const p = two ? pos4[c] : pos2[i]; return { c, x:p[0], s:p[1], b: two && p[1] > 0 ? 1 : 0, cd:0, a:0, sc:0, h:0 }; });
     return { t:SUSHI_T, el:0, ch, pc:[], nid:1, sp:.6, pp:[], ys: two ? [222, 318] : [270], bh: two ? 80 : 100 };
   },
+  ent: 'ch',
+  // un paio di bacchette: il pezzo afferrato lo decide il telefono di chi gioca, sul sushi che vede (gr = ultimi pezzi presi)
+  grab(g, ch, dt, press, E){
+    ch.cd = Math.max(0, ch.cd - dt); ch.a = Math.max(0, ch.a - dt*3.5);
+    if(!press || ch.cd > 0 || g.t <= 0) return;
+    ch.a = 1; let best = null, bd = 34; const gr = ch.gr || (ch.gr = []);
+    for(const p of g.pc){ if((p.b || 0) !== ch.b || gr.includes(p.i)) continue; const d = Math.abs(p.x - ch.x); if(d < bd){ bd = d; best = p; } }
+    const y = g.ys[ch.b];
+    if(best){ gr.push(best.i); if(gr.length > 10) gr.shift(); ch.sc++; ch.h = best.k + 1; ch.cd = .35; E.pp(ch.x, y + ch.s*60, '+1', ch.s); E.ev('grab', ch.x, y); }
+    else { ch.h = 0; ch.cd = .65; E.ev('miss', ch.x, y); }
+  },
+  world(g, age){ return { ...g, el: g.el + age, t: Math.max(0, g.t - age), pc: g.pc.map(p => ({ ...p, x: p.x + p.v*age })) }; },
+  local(g, ch, dt, inp, E){ this.grab(g, ch, dt, inp.press, E); },
+  mixE(c, b, f, age){ return { ...c, a: b ? (b.a < c.a ? mix(c.a, b.a, f) : c.a) : Math.max(0, c.a - age*3.5) }; },
   step(g, dt, I){
     g.t = Math.max(0, g.t - dt); g.el += dt;
     const nb = g.ys.length;
@@ -620,15 +756,10 @@ const sushi = {
     g.pp.forEach(p => { p[3] += dt; p[1] += p[4]*30*dt; }); g.pp = g.pp.filter(p => p[3] < 1);
     // ordine casuale: se due giocatori premono nello stesso istante, nessuno è favorito
     for(const ch of [...g.ch].sort(() => Math.random() - .5)){
-      const inp = I[ch.c]; ch.cd = Math.max(0, ch.cd - dt); ch.a = Math.max(0, ch.a - dt*3.5);
-      if(inp.press && inp.on && ch.cd <= 0 && g.t > 0){
-        ch.a = 1; let best = null, bd = 34;
-        // chi gioca da remoto ha un po' di ritardo: si guarda anche dove era il sushi un attimo prima
-        for(const p of g.pc){ if((p.b || 0) !== ch.b) continue; const d = Math.min(Math.abs(p.x - ch.x), inp.rm ? Math.abs(p.x - p.v*Math.min(.5, inp.lat*2 || .12) - ch.x) : 1e9); if(d < bd){ bd = d; best = p; } }
-        const y = g.ys[ch.b];
-        if(best){ g.pc = g.pc.filter(p => p !== best); ch.sc++; ch.h = best.k + 1; ch.cd = .35; g.pp.push([ch.x, y + ch.s*60, '+1', 0, ch.s]); ev(g, 'grab', ch.x, y, ch.c); }
-        else { ch.h = 0; ch.cd = .65; ev(g, 'miss', ch.x, y, ch.c); }
-      }
+      const inp = I[ch.c];
+      if(!inp.la) this.grab(g, ch, dt, inp.press && inp.on, hostE(g, ch.c));
+      else if(inp.o) take(g, ch, inp);
+      if(ch.gr && ch.gr.length) g.pc = g.pc.filter(p => !ch.gr.includes(p.i));
     }
     return g.t <= 0 && g.el > SUSHI_T + .8;
   },
@@ -647,18 +778,17 @@ const sushi = {
     x.fillStyle = '#c98b4f'; x.fillRect(0,0,W,H);
     x.strokeStyle = 'rgba(110,60,20,.25)'; x.lineWidth = 2; for(let y = 30; y < H; y += 60){ x.beginPath(); x.moveTo(0,y); x.lineTo(W,y); x.stroke(); }
     // nastri (le righe si muovono nelle due direzioni: metà superiore verso destra, metà inferiore verso sinistra)
-    const off = ((g.el + C.age)*160) % 40;
+    const off = (g.el*160) % 40;
     for(const by of ys){
       x.fillStyle = '#2b2b3a'; x.fillRect(0, by - bh/2, W, bh);
       x.fillStyle = '#3a3a4c'; for(let i = -40; i < W; i += 40){ x.fillRect(i + off, by - bh/2 + 6, 4, bh/2 - 10); x.fillRect(i - off + 40, by + 4, 4, bh/2 - 10); }
       x.fillStyle = '#1b1b2f'; x.fillRect(0, by - bh/2 - 6, W, 6); x.fillRect(0, by + bh/2, W, 6);
     }
     for(const ch of g.ch){ x.strokeStyle = COL[ch.c].c; x.lineWidth = 4; x.setLineDash([8,8]); x.beginPath(); x.arc(ch.x, ys[ch.b || 0], 34, 0, TAU); x.stroke(); } x.setLineDash([]);
-    for(const p of g.pc) this.piece(x, sm('s'+p.i, p.x + p.v*C.age), ys[p.b || 0], p.k, bh < 100 ? .85 : 1);
+    const own = g.ch.find(q => q.c === C.me), got = (own && own.gr) || [];
+    for(const p of g.pc) if(!got.includes(p.i)) this.piece(x, p.x, ys[p.b || 0], p.k, bh < 100 ? .85 : 1);
     for(const ch of g.ch){
-      let a = sm('ca'+ch.c, ch.a);
-      // le proprie bacchette scattano subito al tocco (se non sono ancora in pausa), senza aspettare l'host
-      if(ch.c === C.me && !isHostView && C.L.pressT && ch.cd <= 0) a = Math.max(a, 1 - (C.now - C.L.pressT)/1000*3.5);
+      const a = ch.a;
       const s = ch.s, edge = s < 0 ? 0 : H, by = ys[ch.b || 0];
       const bowlY = s < 0 ? 48 : H - 48;
       x.fillStyle = '#fff8ee'; x.beginPath(); x.ellipse(ch.x - 90, bowlY, 46, 30, 0, 0, TAU); x.fill(); x.lineWidth = 5; x.strokeStyle = COL[ch.c].c; x.stroke();
@@ -684,6 +814,14 @@ const sushi = {
 };
 
 const GM = { racers, pong, timer, lights: semaforo, pigs, sushi };
+// destinazione di suoni e scritte quando un personaggio lo muove l'host
+const hostE = (g, c) => ({ ev: (t, X, Y) => ev(g, t, X, Y, c), pp: (X, Y, s, d) => g.pp.push([X, Y, s, 0, d || 0, c]) });
+// l'host copia il personaggio mosso da un altro telefono e gira a tutti i suoi eventi nuovi (una volta sola)
+function take(g, k, inp){
+  const { e, hit, ...o } = inp.o; Object.assign(k, o);
+  const E = hostE(g, k.c);
+  for(const x of e || []) if(x[0] > (k.en || 0)){ k.en = x[0]; if(x[1] === 'pp') E.pp(x[2], x[3], x[4], x[5]); else E.ev(x[1], x[2], x[3]); }
+}
 
 // =====================================================================
 // RETE E LOBBY
@@ -700,19 +838,35 @@ let L = {};        // stato locale del gioco (tempi misurati su questo dispositi
 let Lid = null, fatal = false, dirty = false;
 const LI = {}, lastSeen = {};
 
-// ritardo andata e ritorno in ms (solo versione con link), più ~100 ms di attesa dentro l'host (invio a pacchetti)
-const myLat = () => room && room.sgRtt ? Math.round(room.sgRtt + 100) : 0;
-function myM(){ return S ? { rm:S.code, h:S.host?1:0, nk:nick, col:S.col, rd:S.rd?1:0, b:S.b, n:S.n, x:S.x, lt: myLat() } : null; }
+// o = il mio personaggio, og = in quale partita, ot = quando (con il mio orologio)
+function myM(){ return S ? { rm:S.code, h:S.host?1:0, nk:nick, col:S.col, rd:S.rd?1:0, b:S.b, n:S.n, x:S.x, ...(S.host ? {} : { o: (V && V.ph === 'play' && L.o) || 0, og: Lid, ot: L.ot || 0 }) } : null; }
 const round2 = (k, v) => typeof v === 'number' ? Math.round(v*100)/100 : v;
 function flush(){
+  if(L.o && V && V.ph === 'play') dirty = true;
   if(!room || !dirty) return; dirty = false;
   const m = myM();
-  // lo stato porta l'ora (dell'host) a cui si riferisce: così gli altri sanno esattamente quanto è "vecchio"
-  if(m && S.host && HS){ m.s = JSON.parse(JSON.stringify(HS, round2)); m.s.ts = Math.round(lastT); }
+  // lo stato porta l'ora di gioco (dell'host) a cui si riferisce: così gli altri lo mostrano al momento giusto
+  if(m && S.host && HS){ m.s = JSON.parse(JSON.stringify(HS, round2)); m.s.ts = Math.round(clk); }
+  else if(m && m.o) m.o = JSON.parse(JSON.stringify(m.o, round2));
   room.presence({ mg: m }).catch(() => {});
 }
 setInterval(flush, 45);
 const push = () => { dirty = true; };
+// appena arriva qualcosa dalla rete lo si mette in fila: lo stato dell'host (per chi si unisce) o i personaggi degli altri (per l'host)
+let GP = playout();
+const RP = new Map();                 // solo host: telefono -> { gid, P, raw, at }
+function onNet(){
+  if(!S || !room) return;
+  const now = performance.now();
+  for(const p of room.peers()){
+    const m = p.presence && p.presence.mg; if(p.sameTab || !m || m.rm !== S.code) continue;
+    if(!S.host){ if(m.h && m.s && typeof m.s.ts === 'number') GP.push(m.s.ts, m.s, now); }
+    else if(HS && HS.gid && m.o && m.og === HS.gid){
+      let r = RP.get(p.peer); if(!r || r.gid !== HS.gid) RP.set(p.peer, r = { gid: HS.gid, P: playout(0), raw: null });
+      if(typeof m.ot === 'number') r.P.push(m.ot, m.o, now); r.raw = m.o;
+    }
+  }
+}
 
 function members(){
   const out = new Map();
@@ -734,10 +888,10 @@ function newCode(){
 }
 
 // ---------- host ----------
-let lastT = performance.now(), lowSince = 0, lvT = 0;
+let lastT = performance.now(), clk = 0, playT = 0, lowSince = 0, lvT = 0;   // clk: orologio del gioco (ms), avanza solo quando avanza la partita
 function bumpLobby(){ HS.lv = (HS.lv || 0) + 1; lvT = performance.now(); S.rd = 0; }
 function hostTick(){
-  const now = performance.now(), dt = Math.min(.05, (now - lastT)/1000); lastT = now;
+  const now = performance.now(), dt = Math.min(.25, (now - lastT)/1000); lastT = now;
   if(!S || !S.host || !HS) return;
   const mem = members(), allowed = ORD[HS.md];
   for(const pe of mem.keys()) lastSeen[pe] = now;
@@ -776,7 +930,7 @@ function hostTick(){
     if(pl.length === HS.md && pl.every(readyOf) && now - (lvT || 0) > 1500) startCount(pl, mem);
   } else if(HS.ph === 'count'){
     HS.cdT -= dt; HS.cd = Math.max(1, Math.ceil(HS.cdT));
-    if(HS.cdT <= 0){ HS.ph = 'play'; HS.cd = 0;
+    if(HS.cdT <= 0){ HS.ph = 'play'; HS.cd = 0; playT = now;
       // i tocchi fatti durante il 3-2-1 non contano
       for(const c of HS.pl){ const m = mem.get(HS.cl[c]); LI[c] = { b: m && m.b ? 1 : 0, n: m ? (m.n|0) : 0 }; } }
   } else if(HS.ph === 'play'){
@@ -787,20 +941,34 @@ function hostTick(){
       const P = LI[c] || (LI[c] = {b:0, n});
       const press = n > P.n, release = (P.b === 1 && b === 0) || (press && b === 0);
       const rm = HS.cl[c] !== myPeer;
-      // ritardo di sola andata di questo giocatore (secondi); se non misurato si stima 60 ms per chi è remoto
-      const lat = rm ? clamp(on && m.lt ? m.lt/2000 : .06, 0, .3) : 0;
-      I[c] = { b, on, press, release, x: on ? m.x : null, rm, lat };
+      // la: il personaggio lo muove il suo telefono (o = dov'è adesso, raw = ultimo messaggio).
+      // Se quel telefono tace per più di un secondo e mezzo lo muove l'host, così la partita non si ferma.
+      let la = false, o = null, raw = null;
+      const ent = GM[HS.gm].ent;
+      if(rm && on && ent && m.o !== undefined){
+        const r = RP.get(HS.cl[c]), ok = r && r.gid === HS.gid;
+        la = now - Math.max(ok ? r.P.at : 0, playT) < 1500;
+        if(la && ok){ const q = r.P.adv(now); raw = r.raw; if(q) o = GM[HS.gm].mixE(q.a, q.b, q.f, q.age); }
+      }
+      I[c] = { b, on, press, release, x: on ? m.x : null, rm, la, o, raw };
       P.b = b; P.n = n;
     }
     const alive = HS.pl.filter(c => !HS.gone.includes(c));
     // se resta un solo giocatore si aspettano 15 secondi che l'altro rientri prima di chiudere
     lowSince = alive.length < 2 ? (lowSince || now) : 0;
-    if(GM[HS.gm].step(HS.g, dt, I) || (lowSince && now - lowSince > 15000)){ HS.ph = 'end'; HS.rk = GM[HS.gm].rank(HS.g); lowSince = 0; }
+    // se il telefono ha avuto un'incertezza si recupera a piccoli passi, senza rallentare la partita degli altri
+    let over = false;
+    for(let n = Math.max(1, Math.ceil(dt/.02)), i = 0; i < n && !over; i++){
+      clk += dt/n*1000; I.clk = clk; over = GM[HS.gm].step(HS.g, dt/n, I);
+      for(const c of HS.pl) I[c].press = I[c].release = false;
+    }
+    if(over || (lowSince && now - lowSince > 15000)){ HS.ph = 'end'; HS.rk = GM[HS.gm].rank(HS.g); lowSince = 0; }
   } else if(HS.ph === 'end'){
     const act = HS.pl.filter(c => !HS.gone.includes(c) && HS.cl[c] && mem.has(HS.cl[c]));
     HS.np = act.length;
     if(act.length >= 2 && act.every(readyOf) && now - (lvT || 0) > 1500) startCount(act, mem);
   }
+  if(HS.ph !== 'play') clk += dt*1000;
   HS.hb = ((HS.hb || 0) + 1) % 100000;
   push();
 }
@@ -813,13 +981,14 @@ function startCount(pl, mem){
 setInterval(hostTick, 1000/60);
 
 // ---------- tutti ----------
+let shown = null;   // stati tra cui ci si trova adesso (solo chi si unisce)
 function cur(){
   if(!S) return null;
   if(S.host) return HS;
   const now = performance.now();
   let hs = null;
   if(room) for(const p of room.peers()){ const m = p.presence && p.presence.mg; if(!p.sameTab && m && m.rm === S.code && m.h && m.s){ hs = m.s; break; } }
-  if(hs){ S.seen = now; return hs; }
+  if(hs){ S.seen = now; if(!GP.newest) return hs; shown = GP.adv(now); return shown.a; }
   // nella versione con link non si distingue "l'host è uscito" da "ho perso il segnale": si aspetta di più
   if(S.seen && room && room.sgStatus && room.sgStatus().closed && now - S.seen > 8000) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza ha chiuso il gioco, quindi la partita è terminata.');
   if(S.seen && now - S.seen > (room && room.sgRole ? 25000 : 8000)) return die('L\'host ha lasciato la partita', 'Chi aveva creato la stanza è uscito, quindi la partita è terminata.');
@@ -859,7 +1028,7 @@ function err(m){ const e = $('mg-err'); e.textContent = m; e.hidden = !m; }
 
 function leave(){
   try { sessionStorage.removeItem('sg-mg'); } catch(_) {}
-  S = null; HS = null; V = null; L = {}; Lid = null; SM.clear(); clk = []; lastLv = -1; pointers.clear();
+  S = null; HS = null; V = null; L = {}; Lid = null; SM.clear(); GP = playout(); RP.clear(); shown = null; lastLv = -1; pointers.clear();
   if(room){ room.presence({ mg: null }).catch(() => {}); if(room.sgLeave) room.sgLeave(); }
 }
 
@@ -993,7 +1162,8 @@ function renderRoom(v){
 const btn = $('mg-btn');
 function setB(b, now){
   if(!S || (S.b ? 1 : 0) === b) return;
-  S.b = b; if(b){ S.n++; if(V && V.ph === 'play') L.pressT = now; }
+  S.b = b; if(b) S.n++;
+  if(V && V.ph === 'play') (L.ed || (L.ed = [])).push(b);   // per il personaggio mosso su questo telefono
   btn.classList.toggle('down', !!b);
   if(V && V.ph === 'play' && V.g && GM[V.gm].input){ const r = GM[V.gm].input(V.g, L, b ? 'press' : 'release', now); if(r) S.x = r; }
   push();
@@ -1058,25 +1228,49 @@ function onFx(e, me){
     case 'round': SFX.score(); break;
   }
 }
-let snapT = 0, clk = [], lastLv = -1, endKey = '', lastPh = '', lastCd = 0, goT = 0, lastFrame = performance.now(), lastHb = -1, hbT = 0;
+// Quello che vede chi si unisce: gli altri a metà strada tra due stati ricevuti, il proprio personaggio mosso qui.
+function guestView(v, G, me, now, gapT){
+  const q = shown && shown.a === v ? shown : { a: v, b: null, f: 0, age: 0 }, key = G.ent;
+  smk = q.late ? .35 : Math.min(1, smk + gapT/400);
+  const B = q.b && q.b.gid === v.gid && q.b.g ? q.b.g[key] : null;
+  const g = G.world ? G.world(v.g, v.ph === 'play' ? q.age : 0) : { ...v.g };
+  g[key] = v.g[key].map((e, i) => G.mixE(e, B && B[i], q.f, v.ph === 'play' ? q.age : 0));
+  if(gapT > 1500) L.o = null;                        // si torna da un'altra app: nel frattempo lo ha mosso l'host
+  if(me && v.ph === 'play'){
+    const i = v.g[key].findIndex(e => e.c === me);
+    if(!L.o && i >= 0){ L.o = { ...v.g[key][i] }; L.oe = L.o.en || 0; L.o.e = []; delete L.o.en; L.ph = null; }
+    const o = L.o, ed = L.ed || []; L.ed = [];
+    if(o && now - GP.at < 700){                      // se l'host non risponde il mondo è fermo: ci si ferma anche qui
+      const note = x => { o.e = [...o.e.slice(-7), [++L.oe, ...x]]; };
+      const E = { ev(t, X, Y){ onFx([0, t, X, Y, me], me); note([t, Math.round(X), Math.round(Y)]); },
+        pp(X, Y, s, d){ (L.pp || (L.pp = [])).push([X, Y, s, 0, d || 0, me]); note(['pp', Math.round(X), Math.round(Y), s, d || 0]); } };
+      const dt = Math.min(.25, gapT/1000), n = Math.max(1, Math.ceil(dt/.02));
+      for(let k = 0; k < n; k++) G.local(g, o, dt/n, { b: S.b, press: !k && ed.includes(1), release: !k && ed.includes(0) }, E);
+      L.ot = Math.round(now*10)/10;
+    }
+  }
+  if(L.o){ const i = g[key].findIndex(e => e.c === me); if(i >= 0) g[key][i] = { ...g[key][i], ...L.o, lo: 1 }; }
+  if(G.ball && v.ph === 'play') G.ball(v, me, L.o, L, GP, now, Math.min(.05, gapT/1000), room.sgRtt);
+  if(g.pp){   // scritte che salgono: le mie subito, quelle degli altri dallo stato
+    for(const p of L.pp || []){ p[3] += gapT/1000; p[1] += (p[4] ? p[4]*30 : -40)*gapT/1000; }
+    L.pp = (L.pp || []).filter(p => p[3] < 1);
+    g.pp = [...g.pp.filter(p => !L.o || p[5] !== me), ...L.pp];
+  }
+  return g;
+}
+let lastLv = -1, endKey = '', lastPh = '', lastCd = 0, goT = 0, lastFrame = performance.now(), lastHb = -1, hbT = 0;
 function frame(){
   requestAnimationFrame(frame);
   if(!S || fatal) return;
+  if(S.host) hostTick();   // l'host calcola in pari con i fotogrammi (il timer serve quando la pagina non disegna)
   const now = performance.now();
   const v = cur(); if(!v || !S) return;
-  if(v !== V){   // è arrivato uno stato nuovo dall'host
-    snapT = now;
-    // differenza tra l'orologio dell'host e il mio (più il ritardo minimo): si tiene la più piccola degli ultimi 4 s
-    if(!S.host && typeof v.ts === 'number'){ const d = now - v.ts;
-      if(clk.length && Math.abs(d - clk[clk.length - 1][1]) > 1500) clk = [];   // l'host ha ricaricato la pagina: orologio nuovo
-      clk.push([now, d]); while(clk.length > 2 && now - clk[0][0] > 4000) clk.shift(); }
-  }
   V = v; isHostView = S.host;
   if((v.lv || 0) !== lastLv){ if(lastLv !== -1 && S.rd){ S.rd = 0; push(); } lastLv = v.lv || 0; }
   if(v.ph === 'lobby'){ if(screen !== 'room') enterRoom(); renderRoom(v); return; }
   if(screen !== 'play'){ show('play'); fit(); }
   if(v.gid !== Lid){ Lid = v.gid; L = {}; SM.clear(); endKey = ''; PT = []; }
-  const fdt = Math.min(.05, (now - lastFrame)/1000); lastFrame = now;
+  const gapT = now - lastFrame, fdt = Math.min(.05, gapT/1000); lastFrame = now;
   // suoni di fase
   if(v.ph === 'count' && v.cd !== lastCd){ SFX.tick(); lastCd = v.cd; }
   if(v.ph === 'play' && lastPh === 'count'){ SFX.go(); goT = .8; buzz(40); }
@@ -1100,21 +1294,13 @@ function frame(){
   setUI('msg', msg, m => { $('mg-msg').hidden = !m; $('mg-msg').textContent = m; });
   if(v.g){
     if(g.frame) g.frame(v.g, L, now);
-    if(v.g.fx){ const lf = L.fx || 0; for(const e of v.g.fx) if(e[0] > lf) onFx(e, me); L.fx = Math.max(lf, ...v.g.fx.map(e => e[0])); }
+    if(S.host && g.hostBall && v.ph === 'play') { L.me = me; g.hostBall(v.g, L, fdt); }
+    const view = !S.host && g.ent ? guestView(v, g, playing ? me : null, now, gapT) : v.g;
+    if(v.g.fx){ const lf = L.fx || 0; for(const e of v.g.fx) if(e[0] > lf && !(L.o && e[4] === me && e[1] !== (v.gm === 'pong' ? 'score' : ''))) onFx(e, me); L.fx = Math.max(lf, ...v.g.fx.map(e => e[0])); }
     cx.clearRect(0, 0, W, H);
     cx.save();
     if(shake > 0){ shake = Math.max(0, shake - fdt); const a = shake*30; cx.translate(rnd(-a, a), rnd(-a, a)); }
-    // age: da quanto è arrivato l'ultimo stato; ahead: quanto avanti mostrare gli oggetti (stato + ritardo di rete)
-    // age: da quanto tempo (in secondi) vale lo stato che ho, misurato con l'ora dell'host e non con l'ora
-    // di arrivo: così le piccole variazioni della rete non diventano scatti sullo schermo
-    let age = 0;
-    if(!S.host && v.ph === 'play'){
-      if(typeof v.ts === 'number' && clk.length){ let off = Infinity; for(const c of clk) off = Math.min(off, c[1]); age = (now - off - v.ts)/1000; }
-      else age = (now - snapT)/1000;
-      age = clamp(age, 0, .25);
-    }
-    const lat = myLat()/2000;
-    try { g.draw(cx, v.g, { me, nm, L, now, b: S.b, lat, age, ahead: S.host ? 0 : age + lat }); } catch(e) { console.error(e); }
+    try { g.draw(cx, view, { me, nm, L, now, b: S.b, ball: v.ph === 'play' ? L.bl : null }); } catch(e) { console.error(e); }
     drawPT(cx, fdt);
     cx.restore();
     if(goT > 0){ goT -= fdt; cx.globalAlpha = Math.min(1, goT*2); outlined(cx, 'VIA!', 480, 270, 110 + (0.8 - goT)*60, '#ffd23f'); cx.globalAlpha = 1; }
@@ -1181,9 +1367,9 @@ if(location.hash.startsWith('#stanza-')) window.SG_join(location.hash.slice(8));
 else { const m = location.hash.match(/^#gioco-([a-z]+)$/); if(m && GM[m[1]] && !$('v-mg').hidden) openFor({ id: m[1] }); }
 
 if(window.claude && typeof window.claude.use === 'function'){
-  window.claude.use('room').then(r => { if(!r) return; room = r; r.onPeers(() => {}, () => { room = null; }); setTimeout(tryResume, 0); }).catch(() => {});
+  window.claude.use('room').then(r => { if(!r) return; room = r; r.onPeers(onNet, () => { room = null; }); setTimeout(tryResume, 0); }).catch(() => {});
 }
 
 // solo per le prove automatiche
-window.__mg = { get V(){ return V; }, get me(){ return myCol(V); }, setB, TP, GM, get S(){ return S; } };
+window.__mg = { get V(){ return V; }, get o(){ return L.o; }, get P(){ return GP; }, get me(){ return myCol(V); }, setB, TP, GM, get S(){ return S; } };
 })();

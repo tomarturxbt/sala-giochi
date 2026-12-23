@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 13;
+  const VERSION = 14;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
     : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
@@ -96,8 +96,10 @@
             upSeen.set(id, { k: d.k, q: d.q });
           }
           heard.set(id, Date.now());
-          if(typeof d.pt === 'number'){ echo.set(id, d.pt); if(!quiet) dirty = true; }
-          if(d.p && typeof d.p === 'object'){ const same = quiet && JSON.stringify(members.get(id)) === JSON.stringify(d.p); members.set(id, d.p); if(!same) dirty = true; }
+          if(typeof d.pt === 'number'){ echo.set(id, d.pt); if(!quiet && Date.now() - lastB > 200) dirty = true; }
+          if(d.p && typeof d.p === 'object'){ const fast = members.has(id) && d.p.mg && d.p.mg.o;   // posizioni in partita: l'host le usa subito, il prossimo invio regolare le gira agli altri
+            if(fast){ members.set(id, d.p); rebuild(); return; }
+            const same = quiet && JSON.stringify(members.get(id)) === JSON.stringify(d.p); members.set(id, d.p); if(!same) dirty = true; }
         });
         e.c.on('error', () => {});
       });
