@@ -931,20 +931,21 @@ function enterRoom(){
   show('room'); push();
   const link = `${LINK}#stanza-${S.code.toLowerCase()}`;
   $('mg-rcode').textContent = S.code; $('mg-link').textContent = link;
-  if(qrDone !== S.code){ qrDone = S.code; $('mg-qr').textContent = ''; makeQR(link); }
+  if(qrDone !== S.code){ qrDone = S.code; $('mg-qr').textContent = ''; makeQR($('mg-qr'), link); }
 }
 $('mg-copy').addEventListener('click', () => {
   const link = $('mg-link').textContent, b = $('mg-copy');
   const ok = () => { b.textContent = 'Copiato!'; setTimeout(() => b.textContent = 'Copia link', 1500); };
   try { navigator.clipboard.writeText(link).then(ok, () => { b.textContent = 'Copia a mano il link'; }); } catch(_) { b.textContent = 'Copia a mano il link'; }
 });
-function makeQR(link){
-  const go = () => { try { new window.QRCode($('mg-qr'), { text: link, width: 248, height: 248, correctLevel: window.QRCode.CorrectLevel.M }); } catch(_) {} };
+function makeQR(el, link){
+  const go = () => { try { new window.QRCode(el, { text: link, width: 248, height: 248, correctLevel: window.QRCode.CorrectLevel.M }); } catch(_) {} };
   if(window.QRCode) return go();
   const s = document.createElement('script');
   s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js'; s.onload = go;
   document.head.appendChild(s);
 }
+window.SG_qr = makeQR;   // usato anche da Impostore
 $('mg-mode2').addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if(!b || !HS || HS.ph !== 'lobby') return;
   if(HS.md !== +b.dataset.m) bumpLobby();

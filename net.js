@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 11;
+  const VERSION = 12;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
     : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
@@ -23,6 +23,7 @@
   let members = new Map();             // id -> presenza (me compreso)
   let clients = [];                    // collegamenti ai server (host)
   const heard = new Map();             // solo host: id -> ultimo segnale
+  let quiet = false;                   // stanza 'tranquilla' (giochi a turni): si manda lo stato solo quando cambia
   let dirty = false, lastB = 0, watch = null, bcast = null, info = null;
   let gcs = [], gT0 = 0, found = false, lastSnap = 0, sigOk = false, lastErr = '', dropUntil = 0;
   // numeri progressivi: ogni messaggio passa da DUE server, quindi può arrivare due volte o in ordine sbagliato.
@@ -58,8 +59,8 @@
   }
 
   // ---------- chi crea la stanza (host) ----------
-  function sgHost(c){
-    reset();
+  function sgHost(c, o){
+    reset(); quiet = !!(o && o.quiet);
     if(!window.mqtt) return Promise.reject('nolib');
     role = 'hub'; code = c; members = new Map(); rebuild();
     return new Promise((resolve, reject) => {
@@ -95,8 +96,8 @@
             upSeen.set(id, { k: d.k, q: d.q });
           }
           heard.set(id, Date.now());
-          if(typeof d.pt === 'number'){ echo.set(id, d.pt); dirty = true; }
-          if(d.p && typeof d.p === 'object'){ members.set(id, d.p); dirty = true; }
+          if(typeof d.pt === 'number'){ echo.set(id, d.pt); if(!quiet) dirty = true; }
+          if(d.p && typeof d.p === 'object'){ const same = quiet && JSON.stringify(members.get(id)) === JSON.stringify(d.p); members.set(id, d.p); if(!same) dirty = true; }
         });
         e.c.on('error', () => {});
       });

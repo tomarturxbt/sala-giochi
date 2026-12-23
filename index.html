@@ -362,6 +362,60 @@ button.btn{cursor:pointer}
 </div>
 
 <style>
+#i-body{justify-items:stretch}
+#i-body h2,#i-body p{margin:0}
+#i-body .rank{width:100%}
+#i-body .btn{justify-content:center;justify-self:start}
+#i-body>.btn{justify-self:stretch;min-height:56px}
+.i-go{background:var(--red);color:#fff;font-size:18px}
+#i-body .btn:disabled{opacity:.45;cursor:default}
+.i-mid{justify-items:center!important;text-align:center;display:grid;gap:14px}
+#i-body .i-mid .btn{justify-self:center}
+.i-big{font-family:Bungee,sans-serif;font-size:clamp(32px,9vw,56px);line-height:1.1;color:var(--sun);overflow-wrap:anywhere;max-width:100%}
+.i-big.bad{color:#ff6b5e}
+.i-secret{width:100%;background:#1b1b2f;border:4px solid var(--sun);border-radius:18px;padding:22px 16px;display:grid;gap:8px;text-align:center}
+.i-secret strong{font-family:Bungee,sans-serif;font-weight:400;font-size:clamp(28px,8vw,46px);line-height:1.1;color:var(--sun);overflow-wrap:anywhere}
+.i-secret.bad{border-color:#ff6b5e}.i-secret.bad strong{color:#ff6b5e}
+.i-set{width:100%;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:2px solid #3a3a4c}
+.i-set:last-child{border-bottom:0}
+.i-set small{display:block;opacity:.75;font-size:14px}
+.i-set .seg button{padding:0 13px;font-size:15px}
+.i-step{display:flex;align-items:center;gap:6px}
+.i-step b{font-family:Bungee,sans-serif;font-weight:400;font-size:26px;min-width:1.7em;text-align:center}
+.i-step button{width:48px;height:48px;border:0;border-radius:12px;background:var(--sun);color:#1b1b2f;font-weight:700;font-size:24px;cursor:pointer}
+.i-step button:disabled{opacity:.3;cursor:default}
+.i-names{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:12px;width:100%}
+.i-names input{width:100%}
+.i-sum{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.i-sum li{display:flex;justify-content:space-between;gap:12px}
+.i-form{display:flex;gap:10px;width:100%}
+.i-form input{flex:1;width:auto}
+.i-top{display:flex;justify-content:space-between;align-items:center;width:100%;gap:12px}
+.i-time{font-family:Bungee,sans-serif;font-size:26px;color:var(--sun)}
+.i-time:empty,#i-body .err:empty{display:none}
+#i-body .plist li{flex-wrap:wrap;border:3px solid transparent}
+#i-body .plist li.i-now{border-color:var(--sun)}
+#i-body .plist li>span:not(.r){overflow-wrap:anywhere}
+#i-body .plist .r{display:flex;gap:6px;flex-wrap:wrap}
+.plist em{font-style:normal;font-size:16px;background:var(--sun);color:#1b1b2f;padding:2px 10px;border-radius:8px;overflow-wrap:anywhere}
+.plist em.no{background:#3a3a4c;color:#f4f1ea;font-weight:400}
+#i-chat{width:100%;height:clamp(150px,34vh,340px);overflow-y:auto;overscroll-behavior:contain;background:#1b1b2f;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px;user-select:text;-webkit-user-select:text}
+#i-chat p{background:#33334a;border-radius:12px;padding:7px 12px;max-width:85%;align-self:flex-start;overflow-wrap:anywhere}
+#i-chat p b{display:block;font-size:13px;color:var(--sun)}
+#i-chat p.my{align-self:flex-end;background:#1f5b4a}
+.i-vote{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,150px),1fr));gap:10px;width:100%}
+.i-vote button{min-height:60px;border-radius:14px;border:3px solid #55556a;background:#1b1b2f;color:#f4f1ea;font-weight:700;cursor:pointer;overflow-wrap:anywhere;padding:6px 10px}
+.i-vote button.on{border-color:var(--sun);background:var(--sun);color:#1b1b2f}
+#i-qr img,#i-qr canvas{width:124px;height:124px;background:#fff;padding:6px;border-radius:10px;display:block}
+#i-lost{position:sticky;top:64px;z-index:2;background:var(--red);color:#fff;text-align:center;font-weight:700;padding:8px 14px}
+</style>
+<div class="view mgv" id="v-impostore" role="dialog" aria-modal="true" aria-label="Impostore">
+  <div class="bar"><h3>Impostore</h3><button type="button" data-exit>Esci</button></div>
+  <div id="i-lost" role="status" hidden>Segnale perso: aspetto l'admin della stanza…</div>
+  <div class="mgbox" id="i-body"></div>
+</div>
+
+<style>
 .confirm{position:fixed;inset:0;z-index:60;background:rgba(13,13,22,.78);display:grid;place-items:center;padding:16px}
 .confirm .panel{justify-items:center;text-align:center;max-width:480px;color:#fff8ee}
 .confirm p{margin:0}
@@ -374,8 +428,8 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="mqtt.min.js?v=11"></script>
-<script src="net.js?v=11"></script>
+<script src="mqtt.min.js?v=12"></script>
+<script src="net.js?v=12"></script>
 <script>
 // =====================================================================
 // SALA GIOCHI – pagina principale
@@ -384,7 +438,7 @@ button.btn{cursor:pointer}
 //   2. Apertura/chiusura dei giochi e uscita protetta (conferma durante una partita)
 //   3. Navigazione con #indirizzo (home, sezioni, link di invito)
 //   4. MEMORY: partita 1 contro 1 (online o sullo stesso dispositivo)
-// I 6 minigiochi multiplayer e la loro lobby sono nel file mg.js.
+// I 6 minigiochi multiplayer e la loro lobby sono nel file mg.js; Impostore è in impostore.js.
 // Nella versione con link (GitHub) il collegamento tra telefoni è nel file net.js.
 // =====================================================================
 {
@@ -413,7 +467,9 @@ button.btn{cursor:pointer}
     { id:'pigs', mode:'multi', view:'mg', title:'Tuffo dei maialini', cover:'pigs', tags:['2-4 giocatori'],
       desc:'Rilascia al momento giusto e centra i bersagli. Attento ai cannoni.' },
     { id:'sushi', mode:'multi', view:'mg', title:'Bacchette', cover:'sushi', tags:['2-4 giocatori'],
-      desc:'Il sushi scorre sul nastro: afferrane più di tutti in 60 secondi.' }
+      desc:'Il sushi scorre sul nastro: afferrane più di tutti in 60 secondi.' },
+    { id:'impostore', mode:'multi', view:'impostore', local:true, title:'Impostore', cover:'impostor', tags:['3+ giocatori','Un telefono o online'],
+      desc:'Tutti conoscono la parola segreta, tranne uno. Scoprite chi sta fingendo!' }
   ];
 
   const COVERS = {
@@ -428,6 +484,7 @@ button.btn{cursor:pointer}
   }<text x="160" y="186" text-anchor="middle" font-family="Bungee,Impact" font-size="16" fill="#fff8ee">1 VS 1</text></svg>`;
 
   Object.assign(COVERS, {
+    impostor:`<svg class="cover" viewBox="0 0 320 200" aria-hidden="true"><rect width="320" height="200" fill="#1fb5a8"/><rect y="150" width="320" height="50" fill="#12786f"/><g stroke="#1b1b2f" stroke-width="3">${[40,104,216,280].map(x => `<path d="M${x-26} 178 q0 -48 26 -48 t26 48z" fill="#ffd23f"/><circle cx="${x}" cy="108" r="21" fill="#fff3d6"/>`).join('')}<path d="M116 190 q-4 -74 18 -98 q8 -50 26 -58 q18 8 26 58 q22 24 18 98z" fill="#e63b2e"/><ellipse cx="160" cy="96" rx="25" ry="29" fill="#1b1b2f"/></g><path d="M146 90l12 6-12 5zM174 90l-12 6 12 5z" fill="#ffd23f"/><g fill="#1b1b2f">${[40,104,216,280].map(x => `<circle cx="${x-7}" cy="106" r="2.8"/><circle cx="${x+7}" cy="106" r="2.8"/>`).join('')}</g><path d="M22 28h72a9 9 0 0 1 9 9v22a9 9 0 0 1-9 9H60l-12 14v-14H22a9 9 0 0 1-9-9V37a9 9 0 0 1 9-9z" fill="#fff8ee" stroke="#1b1b2f" stroke-width="3"/><path d="M28 43h60M28 54h38" stroke="#1b1b2f" stroke-width="4" stroke-linecap="round"/><path d="M226 24h72a9 9 0 0 1 9 9v22a9 9 0 0 1-9 9h-34l-12 14v-14h-26a9 9 0 0 1-9-9V33a9 9 0 0 1 9-9z" fill="#fff8ee" stroke="#1b1b2f" stroke-width="3"/><text x="262" y="54" text-anchor="middle" font-family="Bungee,Impact" font-size="26" fill="#e63b2e">???</text></svg>`,
     racers:`<svg class="cover" viewBox="0 0 320 200" aria-hidden="true"><rect width="320" height="200" fill="#4caf50"/><rect x="30" y="28" width="260" height="144" rx="64" fill="none" stroke="#fff" stroke-width="44"/><rect x="30" y="28" width="260" height="144" rx="64" fill="none" stroke="#5a5a66" stroke-width="34"/><rect x="30" y="28" width="260" height="144" rx="64" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="12 12"/><g stroke="#1b1b2f" stroke-width="2.5"><rect x="120" y="16" width="34" height="20" rx="6" fill="#ffd23f"/><rect x="168" y="20" width="34" height="20" rx="6" fill="#2f7bff"/><rect x="214" y="160" width="34" height="20" rx="6" fill="#ff4a3d"/><rect x="88" y="164" width="34" height="20" rx="6" fill="#34c26b"/></g></svg>`,
     pong:`<svg class="cover" viewBox="0 0 320 200" aria-hidden="true"><rect width="320" height="200" fill="#0b0b2a"/><g fill="#fff">${Array.from({length:26},(_,i)=>`<circle cx="${(i*73)%320}" cy="${(i*41)%200}" r="${1+i%2}"/>`).join('')}</g><path d="M160 10v180" stroke="#ffffff55" stroke-width="3" stroke-dasharray="10 10"/><ellipse cx="40" cy="80" rx="13" ry="38" fill="#ff4a3d"/><ellipse cx="32" cy="80" rx="6" ry="16" fill="#cdeeff"/><ellipse cx="280" cy="120" rx="13" ry="38" fill="#2f7bff"/><ellipse cx="288" cy="120" rx="6" ry="16" fill="#cdeeff"/><circle cx="190" cy="90" r="10" fill="#ffd23f"/></svg>`,
     timer:`<svg class="cover" viewBox="0 0 320 200" aria-hidden="true"><rect width="320" height="200" fill="#ffd23f"/><rect x="148" y="14" width="24" height="16" rx="4" fill="#1b1b2f"/><circle cx="160" cy="110" r="74" fill="#fff8ee" stroke="#1b1b2f" stroke-width="8"/><path d="M160 110 L160 52" stroke="#e63b2e" stroke-width="7" stroke-linecap="round"/><circle cx="160" cy="110" r="8" fill="#1b1b2f"/><text x="160" y="160" text-anchor="middle" font-family="Bungee,Impact" font-size="22" fill="#1b1b2f">? ? ?</text></svg>`,
@@ -442,7 +499,7 @@ button.btn{cursor:pointer}
   // Su claude.ai le stanze funzionerebbero solo tra persone con un account claude.ai: lì i giochi multiplayer
   // si aprono sul sito (GitHub), così il link e il QR della stanza si possono mandare a chiunque.
   const SITE = 'https://tomarturxbt.github.io/sala-giochi/';
-  if(!window.SG_WEB) GAMES.forEach(g => { if(g.mode === 'multi' && !g.link) g.link = SITE + '#gioco-' + g.id; });
+  if(!window.SG_WEB) GAMES.forEach(g => { if(g.mode === 'multi' && !g.link && !g.local) g.link = SITE + '#gioco-' + g.id; });
   const card = g => g.link ? `
     <a class="card" href="${esc(g.link)}" target="_blank" rel="noopener" aria-label="${esc(g.title)} (si apre in una nuova scheda)">
       ${COVERS[g.cover] || ''}
@@ -466,7 +523,7 @@ button.btn{cursor:pointer}
 
   document.getElementById('g-single').innerHTML = single.map(card).join('');
   document.getElementById('g-multi').innerHTML = multi.map(card).join('');
-  if(!window.SG_WEB) document.querySelector('#multi .head p').textContent = 'Si aprono sul sito della Sala Giochi in una nuova scheda: il link e il QR della stanza funzionano per chiunque, anche senza account.';
+  if(!window.SG_WEB) document.querySelector('#multi .head p').textContent = 'Impostore si gioca anche qui con un solo telefono. Gli altri si aprono sul sito della Sala Giochi in una nuova scheda: il link e il QR della stanza funzionano per chiunque, anche senza account.';
 
   // ===== Apertura e chiusura dei giochi =====
   // Il 'lettore' (iframe) è pronto per i futuri giochi single player che avranno un loro url.
@@ -547,6 +604,7 @@ button.btn{cursor:pointer}
     const h = location.hash.slice(1);
     if(h.startsWith('stanza-')){ window.SG_join && window.SG_join(h.slice(7)); return; }
     if(h.startsWith('memory-')){ openGame('memory'); window.SG_mjoin && window.SG_mjoin(h.slice(7)); return; }
+    if(h.startsWith('impostore-')){ window.SG_ijoin && window.SG_ijoin(h.slice(10)); return; }
     links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + h));
     if(h.startsWith('gioco-')) openGame(h.slice(6));
     else if(player.classList.contains('open') || openView) closeGame();
@@ -878,6 +936,7 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="mg.js?v=11"></script>
+<script src="mg.js?v=12"></script>
+<script src="impostore.js?v=12"></script>
 </body>
 </html>
