@@ -6,7 +6,7 @@
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 14;
+  const VERSION = 15;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
     : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
@@ -203,6 +203,6 @@
   };
   window.claude = { use: n => Promise.resolve(n === 'room' ? room : null) };
   addEventListener('pagehide', e => { if(!e.persisted && role === 'hub') clients.forEach(x => pub(x.c, T(code, 'i'), '', { qos: 0, retain: true })); });
-  addEventListener('DOMContentLoaded', () => { const f = document.querySelector('footer .wrap span'); if(f) f.textContent += ` · versione ${VERSION}`; });
+  addEventListener('DOMContentLoaded', () => { const f = document.querySelector('#top h1'); if(f) f.title = 'Versione ' + VERSION; });
   rebuild();
 })();

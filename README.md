@@ -10,6 +10,8 @@ ripetitore pubblico e gratuito (MQTT su WebSocket sicuro: broker.emqx.io, con br
 riserva), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
 I messaggi passano da server pubblici: non inserire dati personali nei nomi.
 
+Versione 15: nuova schermata principale in 3D (`hall.js`, con three.js 0.159 in `three.min.js`); `screens.js` disegna gli schermi animati dei cabinati. Nuova grafica delle stanze.
+
 Versione 13: correzioni a Impostore.
 
 Versione 12: nuovo gioco Impostore.
