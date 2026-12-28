@@ -3,12 +3,14 @@
 Videogiochi da giocare con gli amici dal telefono, semplicemente aprendo il link:
 https://tomarturxbt.github.io/sala-giochi/
 
-Multiplayer: Memory, Micro Speed Racers, Space Pong, Stop the Timer, Semaforo, Tuffo dei maialini, Bacchette, Impostore (3-10 persone online, oppure con un solo telefono: file `impostore.js`).
+Multiplayer: Memory, Micro Speed Racers, Space Pong, Stop the Timer, Semaforo, Tuffo dei maialini, Bacchette, Impostore (3-10 persone online, oppure con un solo telefono: file `impostore.js`), Impostor Football (uguale a Impostore, ma con i calciatori di `calciatori.js`).
 
 Come si collegano i telefoni: chi crea la stanza fa da host. Tutti i telefoni parlano con un server
 ripetitore pubblico e gratuito (MQTT su WebSocket sicuro: broker.emqx.io, con broker.hivemq.com di
 riserva), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
 I messaggi passano da server pubblici: non inserire dati personali nei nomi.
+
+Versione 16: nuovo gioco Impostor Football.
 
 Versione 15: nuova schermata principale in 3D (`hall.js`, con three.js 0.159 in `three.min.js`); `screens.js` disegna gli schermi animati dei cabinati. Nuova grafica delle stanze.
 

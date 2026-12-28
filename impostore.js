@@ -3,6 +3,8 @@
 // Tutti ricevono la stessa parola segreta, tranne l'impostore. Due modi di giocare:
 //   - UN SOLO TELEFONO: si imposta la partita e il telefono passa di mano in mano
 //   - ONLINE: una stanza con codice, da 3 a 10 persone; chi la crea (admin) decide le impostazioni
+// Lo stesso codice fa anche IMPOSTOR FOOTBALL (FB = true): stesse regole, ma al posto della parola
+// c'è un calciatore, preso da calciatori.js. tx(a, b) sceglie il testo: a per Impostore, b per Impostor Football.
 // Mappa del file:
 //   1. Parole (con categoria e parola simile, usate solo come indizio per l'impostore)
 //   2. Utilità e impostazioni comuni
@@ -42,6 +44,15 @@ const WORDS = {
 const LIST = [];
 for(const c in WORDS) for(const s of WORDS[c].split(',')){ const [w, k] = s.split(':'); LIST.push({ w, k, c }); }
 
+// ---------- calciatori (Impostor Football) ----------
+let FB = false;
+const tx = (a, b) => FB ? b : a;
+const FLIST = [];
+const PL = window.SG_PLAYERS, RUOLO = { P: 'Portiere', D: 'Difensore', C: 'Centrocampista', A: 'Attaccante' };
+if(PL) for(const t of [1, 2, 3]) for(const s of PL[t].trim().split('\n')){ const [w, r, n, k] = s.split('|'); FLIST.push({ w, k, r, t, c: `${RUOLO[r]}, ${PL.NAT[n] || n}` }); }
+const pool = () => FB ? FLIST : LIST;
+const gameId = () => tx('impostore', 'impostor-football');
+
 // ============================== 2. UTILITÀ ==============================
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -68,6 +79,7 @@ function near(a, b){                                          // al massimo una 
 }
 // la risposta dell'impostore vale anche al plurale o, nelle parole lunghe, con un piccolo errore di battitura
 function same(guess, word){
+  if(FB) return sameP(guess, word);
   const g = norm(guess), w = norm(word);
   if(!g) return false;
   if(g === w) return true;
@@ -75,24 +87,54 @@ function same(guess, word){
   if(w.length > 3 && g.slice(0, -1) === w.slice(0, -1) && /[ie]$/.test(g)) return true;
   return w.length >= 6 && near(g, w);
 }
+// Nomi dei calciatori: senza accenti, lettere straniere, apostrofi e note tra parentesi
+const LET = { 'ø': 'o', 'ł': 'l', 'đ': 'd', 'ð': 'd', 'ı': 'i', 'ß': 'ss', 'æ': 'ae', 'þ': 'th' };
+const fnorm = s => String(s).toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[øłđðıßæþ]/g, c => LET[c]).normalize('NFD').replace(/[\u0300-\u036f'’`.]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const PART = new Set('van von der den dos del della des di de da do la le el al il jr junior ter ten st mac bin ben'.split(' '));
+const ALIAS = { 'Cristiano Ronaldo': 'cr7', 'Khvicha Kvaratskhelia': 'kvara', 'Ronaldo il Fenomeno': 'ronaldo,ronaldo nazario', 'Diego Armando Maradona': 'diego maradona', 'Zlatan Ibrahimović': 'ibra',
+  'Pio Esposito': 'francesco pio esposito', 'Son Heung-min': 'son', 'Kim Min-jae': 'kim', 'Neymar': 'neymar jr', 'Vinicius Júnior': 'vinicius,vini,vini jr', 'Papu Gómez': 'alejandro gomez', 'Luisito Suárez': 'luis suarez',
+  'Sergej Milinković-Savić': 'milinkovic,sms', 'Vanja Milinković-Savić': 'milinkovic', 'Frank Zambo Anguissa': 'zambo', 'Andriy Shevchenko': 'sheva', 'Salvatore Schillaci': 'toto schillaci', 'Gianluigi Buffon': 'gigi buffon',
+  'Gianluigi Donnarumma': 'gigio donnarumma,gigio', 'Pablo Osvaldo': 'dani osvaldo', 'Trent Alexander-Arnold': 'trent,taa', 'Nico Paz': 'nicolas paz', 'Evan Ndicka': 'obite ndicka' };
+const tails = w => { const t = fnorm(w).split(' '); return t.map((_, i) => t.slice(i).join(' ')).filter((x, i) => !i || !PART.has(x)); };
+const FKNOWN = new Set(FLIST.flatMap(x => tails(x.w)));
+// per l'impostore che indovina basta il cognome; vale anche con una lettera sbagliata, se non è il nome di un altro calciatore
+function sameP(guess, name){
+  const g = fnorm(guess), ok = [...tails(name), ...(ALIAS[name] || '').split(',').filter(Boolean)];
+  if(!g) return false;
+  if(ok.includes(g)) return true;
+  if(FKNOWN.has(g)) return false;
+  return ok.some(x => x.length >= 5 && near(g, x));
+}
+// chi conosce il calciatore non può scriverne il nome o il cognome, nemmeno dentro una frase
+const spoils = (w, name) => { const t = fnorm(name).split(' ').filter(x => x.length > 2 && !PART.has(x)); return fnorm(w).split(' ').some(x => t.includes(x)); };
+// prima si sceglie il gruppo (i più famosi escono più spesso), poi un calciatore non uscito di recente
+function pickP(){
+  const used = get('sg-fb-used') || [], q = Math.random(), t = q < .52 ? 1 : q < .9 ? 2 : 3;
+  const free = FLIST.filter(x => x.t === t && !used.includes(x.w)), x = free[Math.floor(Math.random()*free.length)];
+  set('sg-fb-used', [...used, x.w].slice(-500));
+  if(x.k) return x;
+  const like = FLIST.filter(z => z !== x && z.r === x.r && z.t < 3);
+  return { ...x, k: like[Math.floor(Math.random()*like.length)].w };
+}
 // una parola a caso, evitando le ultime uscite su questo telefono
 function pick(){
+  if(FB) return pickP();
   const used = get('sg-imp-used') || [], free = LIST.filter(x => !used.includes(x.w));
   const x = free[Math.floor(Math.random()*free.length)] || LIST[0];
   set('sg-imp-used', [...used, x.w].slice(-Math.floor(LIST.length*.6)));
   return x;
 }
-const hintOf = (x, h) => h === 'cat' ? ['Categoria', x.c] : h === 'sim' ? ['Parola simile', x.k] : null;
+const hintOf = (x, h) => h === 'cat' ? [tx('Categoria', 'Ruolo e nazione'), x.c] : h === 'sim' ? [tx('Parola simile', 'Giocatore simile'), x.k] : null;
 
 // ---------- impostazioni (le stesse righe per le due modalità) ----------
 const DEF = { imp: 1, hint: 'cat', comp: true, time: 0, rounds: 1, wt: 0, chat: 120 };
-const HN = { no: 'Nessuno', cat: 'La categoria', sim: 'Una parola simile' };
+const HN = h => ({ no: 'Nessuno', cat: tx('La categoria', 'Ruolo e nazione'), sim: tx('Una parola simile', 'Un giocatore simile') })[h] || '';
 const seg = (k, cur, opts) => `<div class="seg">${opts.map(([v, t]) => `<button type="button" data-cfg="${k}" data-v="${v}" class="${String(cur) === String(v) ? 'on' : ''}" aria-pressed="${String(cur) === String(v)}">${t}</button>`).join('')}</div>`;
 const step = (k, v, lo, hi, name) => `<div class="i-step"><button type="button" data-step="${k}" data-d="-1" aria-label="Diminuisci: ${name}" ${v <= lo ? 'disabled' : ''}>−</button><b>${v}</b><button type="button" data-step="${k}" data-d="1" aria-label="Aumenta: ${name}" ${v >= hi ? 'disabled' : ''}>+</button></div>`;
 const rowS = (t, d, c) => `<div class="i-set"><div><b>${t}</b>${d ? `<small>${d}</small>` : ''}</div>${c}</div>`;
 function settings(c, n, online){
   return rowS('Impostori', n < 5 ? 'Con 5 o più giocatori possono essere più di uno' : `Al massimo ${maxImp(n)} con ${n} giocatori`, step('imp', c.imp, 1, maxImp(n), 'impostori'))
-    + rowS('Indizio per l\'impostore', 'L\'impostore sa sempre di esserlo', seg('hint', c.hint, [['no', 'Nessuno'], ['cat', 'Categoria'], ['sim', 'Parola simile']]))
+    + rowS('Indizio per l\'impostore', 'L\'impostore sa sempre di esserlo', seg('hint', c.hint, [['no', 'Nessuno'], ['cat', tx('Categoria', 'Ruolo e nazione')], ['sim', tx('Parola simile', 'Giocatore simile')]]))
     + (online
       ? rowS('Giri di parole', 'Quante parole scrive ognuno prima della chat', seg('rounds', c.rounds, [[1, '1'], [2, '2'], [3, '3']]))
         + rowS('Tempo per scrivere', '', seg('wt', c.wt, [[0, 'Senza limite'], [30, '30 s'], [60, '60 s']]))
@@ -105,11 +147,13 @@ function applyCfg(c, b, n){
   const k = b.dataset.cfg, v = b.dataset.v;
   if(k) c[k] = k === 'hint' ? v : k === 'comp' ? v === 'true' : +v;
 }
+// cognomi molto lunghi (Kvaratskhelia): carattere più piccolo, così non si spezzano
+const fit = w => { const n = Math.max(...w.split(/[ -]/).map(x => x.length)); return n > 10 ? ` style="font-size:clamp(17px,${(78/n).toFixed(1)}vw,40px)"` : ''; };
 // la scheda ha lo stesso aspetto per tutti: chi è vicino non deve capire il ruolo dal colore o dalla forma
 function secretCard(s, tot){
   if(!s) return '';
   return s.i ? `<div class="i-secret"><small>Il tuo ruolo</small><strong>Sei l'impostore!</strong>${s.h ? `<p>${esc(s.h[0])}: <b>${esc(s.h[1])}</b></p>` : '<p>Nessun indizio: ascolta gli altri e fingi.</p>'}${tot > 1 ? `<p>Gli impostori sono ${tot}, ma non sai chi sono gli altri.</p>` : ''}</div>`
-    : `<div class="i-secret"><small>La tua parola</small><strong>${esc(s.w)}</strong><p>${tot > 1 ? `Tra voi ci sono ${tot} impostori.` : 'Tra voi c\'è un impostore.'}</p></div>`;
+    : `<div class="i-secret"><small>${tx('La tua parola', 'Il tuo calciatore')}</small><strong${FB ? fit(s.w) : ''}>${esc(s.w.replace(/ \(.*/, ''))}</strong>${/\(/.test(s.w) ? `<p>${esc(s.w.replace(/^.*\(|\)$/g, ''))}</p>` : ''}<p>${tot > 1 ? `Tra voi ci sono ${tot} impostori.` : 'Tra voi c\'è un impostore.'}</p></div>`;
 }
 function board(rows){   // classifica: [[nome, punti]]
   const r = [...rows].sort((a, b) => b[1] - a[1]);
@@ -135,8 +179,8 @@ function sub(id, html){ const e = $(id); if(!e || SUB.get(id) === html) return; 
 function home(){
   view = 'home';
   paint('home' + errMsg + busyMk, `
-    <div class="mgp"><h2>Impostore</h2>
-      <p>Tutti leggono la stessa parola, tranne l'impostore. A turno si dice una parola collegata: scoprite chi sta fingendo!</p></div>
+    <div class="mgp"><h2>${tx('Impostore', 'Impostor Football')}</h2>
+      <p>${tx('Tutti leggono la stessa parola, tranne l\'impostore. A turno si dice una parola collegata: scoprite chi sta fingendo!', `Tutti leggono lo stesso calciatore, tranne l'impostore. A turno si dice una parola su di lui: scoprite chi sta fingendo! In gioco ci sono ${FLIST.length} calciatori, dalle leggende alla Serie A di oggi.`)}</p></div>
     <div class="mgp"><h2>Un solo telefono</h2><p>Da 3 a ${MAXL} giocatori: il telefono passa di mano in mano.</p>
       <button class="btn b1" type="button" data-a="local">Gioca con questo telefono</button></div>
     ${WEB ? `<div class="mgp"><h2>Online, ognuno col suo</h2><p>Da 3 a ${MAXO} persone nella stessa stanza.</p>
@@ -146,7 +190,7 @@ function home(){
       <button class="btn b2" type="button" data-a="join">Entra</button>
       <p class="err" role="alert">${esc(errMsg)}</p><p id="i-net" hidden></p></div>`
     : `<div class="mgp"><h2>Online, ognuno col suo</h2><p>Da 3 a ${MAXO} persone. Le stanze si creano sul sito della Sala Giochi: il link e il QR funzionano per chiunque.</p>
-      <a class="btn b1" href="${SITE}#gioco-impostore" target="_blank" rel="noopener">Apri il sito ↗</a></div>`}`);
+      <a class="btn b1" href="${SITE}#gioco-${gameId()}" target="_blank" rel="noopener">Apri il sito ↗</a></div>`}`);
 }
 
 // ============================== 3. UN SOLO TELEFONO ==============================
@@ -184,14 +228,14 @@ function local(){
       <button class="btn dark" type="button" data-a="home">Indietro</button>`);
   } else if(L.ph === 'pass'){
     paint('Lp' + L.gid + L.i, `<div class="mgp i-mid"><p>Giocatore ${L.i + 1} di ${L.play.length}</p><p>Passa il telefono a</p><div class="i-big">${esc(L.play[L.i])}</div>
-      <p>Assicurati che nessun altro guardi lo schermo.</p><button class="btn b1" type="button" data-a="lshow">Mostra la mia parola</button></div>`, true);
+      <p>Assicurati che nessun altro guardi lo schermo.</p><button class="btn b1" type="button" data-a="lshow">${tx('Mostra la mia parola', 'Mostra il mio calciatore')}</button></div>`, true);
   } else if(L.ph === 'show'){
     const imp = L.imps.includes(L.i);
     paint('Ls' + L.gid + L.i, `<div class="mgp i-mid"><p>${esc(L.play[L.i])}</p>${secretCard(imp ? { i: 1, h: hintOf(L.x, c.hint) } : { w: L.x.w }, tot)}
       <button class="btn b1" type="button" data-a="lnext">Ho letto, nascondi</button></div>`, true);
   } else if(L.ph === 'play'){
-    paint('Lg' + L.gid, `<div class="mgp i-mid"><p>Tutti hanno letto la parola. Comincia</p><div class="i-big">${esc(L.play[L.start])}</div>
-      <p>A turno, dite una parola collegata alla vostra. Poi discutete e votate chi è l'impostore. Se lo scoprite, può ancora vincere indovinando la parola.</p>
+    paint('Lg' + L.gid, `<div class="mgp i-mid"><p>${tx('Tutti hanno letto la parola.', 'Tutti hanno letto il calciatore.')} Comincia</p><div class="i-big">${esc(L.play[L.start])}</div>
+      <p>A turno, dite una parola collegata ${tx('alla vostra', 'al vostro calciatore')}. Poi discutete e votate chi è l'impostore. Se lo scoprite, può ancora vincere indovinando ${tx('la parola', 'il calciatore')}.</p>
       <div class="i-time" id="i-time" ${c.time ? '' : 'hidden'}></div>
       <button class="btn i-go" type="button" data-a="lend">Scopri l'impostore</button></div>`, true);
     if(c.time){
@@ -202,17 +246,17 @@ function local(){
   } else if(L.ph === 'who'){
     // prima solo il nome: l'impostore scoperto deve poter tentare la parola, che si vede nella schermata dopo
     paint('Lw' + L.gid, `<div class="mgp i-mid"><p>${tot > 1 ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${L.imps.map(i => esc(L.play[i])).join(', ')}</div>
-      <p>Lo avevate scoperto? Allora ha un solo tentativo per indovinare la parola, a voce alta. Se ci riesce, vince lo stesso.</p>
-      <button class="btn b1" type="button" data-a="lword">Mostra la parola</button></div>`, true);
+      <p>Lo avevate scoperto? Allora ha un solo tentativo per indovinare ${tx('la parola', 'il calciatore (basta il cognome)')}, a voce alta. Se ci riesce, vince lo stesso.</p>
+      <button class="btn b1" type="button" data-a="lword">${tx('Mostra la parola', 'Mostra il calciatore')}</button></div>`, true);
   } else {
     paint('Le' + L.gid + L.win, `<div class="mgp i-mid"><p>${tot > 1 ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${L.imps.map(i => esc(L.play[i])).join(', ')}</div>
-      <p>La parola era <b>${esc(L.x.w)}</b></p></div>
-      ${c.comp && !L.win ? `<div class="mgp i-mid"><h2>Chi ha vinto?</h2><p>Gli innocenti vincono se hanno scoperto l'impostore e lui non ha indovinato la parola.</p><div class="row"><button class="btn b1" type="button" data-a="lcrew">Gli innocenti</button><button class="btn i-go" type="button" data-a="limp">${tot > 1 ? 'Gli impostori' : 'L\'impostore'}</button></div></div>` : ''}
+      <p>${tx('La parola', 'Il calciatore')} era <b>${esc(L.x.w)}</b></p></div>
+      ${c.comp && !L.win ? `<div class="mgp i-mid"><h2>Chi ha vinto?</h2><p>Gli innocenti vincono se hanno scoperto l'impostore e lui non ha indovinato ${tx('la parola', 'il calciatore')}.</p><div class="row"><button class="btn b1" type="button" data-a="lcrew">Gli innocenti</button><button class="btn i-go" type="button" data-a="limp">${tot > 1 ? 'Gli impostori' : 'L\'impostore'}</button></div></div>` : ''}
       ${c.comp && L.win ? `<div class="mgp">${board(L.play.map(p => [p, L.sc[p] || 0]))}</div>` : ''}
       <button class="btn b1" type="button" data-a="lstart">Nuova partita</button>
       <button class="btn dark" type="button" data-a="lsetup">Cambia impostazioni</button>`, true);
   }
-  if(L.ph !== 'setup') set('sg-imp-l', { t: Date.now(), L }, sessionStorage); else del('sg-imp-l');
+  if(L.ph !== 'setup') set('sg-imp-l', { t: Date.now(), fb: FB, L }, sessionStorage); else del('sg-imp-l');
 }
 
 // ============================== 4. ONLINE: ADMIN ==============================
@@ -270,7 +314,7 @@ function tally(){
   } else if(best.length && !HS.cand) startVote(best);         // pareggio: un solo ballottaggio
   else finish('imp', 'tie');
 }
-const wordErr = (w, isImp, secret, words) => !norm(w) ? 'Scrivi una parola.' : !isImp && norm(w) === norm(secret) ? 'Non puoi scrivere la parola segreta!' : words.some(x => norm(x.w) === norm(w)) ? 'Questa parola è già stata scritta.' : '';
+const wordErr = (w, isImp, secret, words) => !norm(w) ? 'Scrivi una parola.' : FB && !isImp && spoils(w, secret) ? 'Non puoi scrivere il nome del calciatore!' : !isImp && norm(w) === norm(secret) ? 'Non puoi scrivere la parola segreta!' : words.some(x => norm(x.w) === norm(w)) ? 'Questa parola è già stata scritta.' : '';
 function handle(p, a){
   if(!a || a.g !== HS.gid || !HS.ord || !HS.ord.includes(p)) return;
   if(a.k === 'ok' && HS.ph === 'read'){ if(!HS.ok.includes(p)) HS.ok.push(p); }
@@ -328,7 +372,7 @@ function pushHost(){
   save();   // subito, così un ricaricamento della pagina non fa tornare indietro la partita
 }
 setInterval(hostTick, 150);
-function save(){ if(S) set('sg-imp', { t: Date.now(), code: S.code, host: S.host, hs: HS, hx: HX }, sessionStorage); }
+function save(){ if(S) set('sg-imp', { t: Date.now(), fb: FB, code: S.code, host: S.host, hs: HS, hx: HX }, sessionStorage); }
 
 // ============================== 5. ONLINE: TUTTI ==============================
 // Ogni azione ha un numero e resta nel messaggio finché l'admin non conferma di averla ricevuta:
@@ -357,7 +401,7 @@ async function create(){
   if(!isOpen || view !== 'home'){ if(ok) room.sgLeave(); return; }     // nel frattempo ha cambiato schermata
   if(!ok){ errMsg = 'Non riesco a creare la stanza: controlla la connessione internet e riprova.'; return home(); }
   session(code, true);
-  HS = { ph: 'lobby', gid: '', cfg: Object.assign({}, DEF, get('sg-imp-cfg')), pl: [], nk: {}, sc: {}, ack: {}, ord: [], gone: [], dl: 0 };
+  HS = { fb: FB, ph: 'lobby', gid: '', cfg: Object.assign({}, DEF, get('sg-imp-cfg')), pl: [], nk: {}, sc: {}, ack: {}, ord: [], gone: [], dl: 0 };
   hostTick(); render();
 }
 function join(code){
@@ -374,6 +418,7 @@ function current(){
   for(const p of room.peers()){ const m = p.presence && p.presence.im; if(p.isMe) me = p.peer; else if(m && m.h && m.rm === S.code && m.s) hs = m.s; }
   lost = !hs && !!S.seen;
   if(hs){
+    if(!!hs.fb !== FB) setGame(!!hs.fb);                      // codice dell'altro gioco: si passa a quello della stanza
     S.seen = now; const n = S.acts.length, k = (hs.ack && hs.ack[me]) || 0;
     S.acts = S.acts.filter(a => a.n > k); if(S.acts.length !== n) pushGuest();
     return hs;
@@ -424,17 +469,17 @@ function net(){
     const miss = MINP - v.pl.length;
     sub('i-st', !v.pl.includes(me) && v.pl.length >= MAXO ? `La stanza è piena (${MAXO} persone).` : miss > 0 ? `Per iniziare ${miss === 1 ? 'manca ancora 1 giocatore' : `mancano ancora ${miss} giocatori`}.` : adm ? `Siete in ${v.pl.length}: puoi avviare il gioco.` : 'L\'admin può avviare il gioco.');
     const c = v.cfg;
-    sub('i-cfg', adm ? settings(c, Math.max(v.pl.length, MINP), true) : `<ul class="i-sum"><li>Impostori <b>${+c.imp}</b></li><li>Indizio per l'impostore <b>${HN[c.hint] || ''}</b></li><li>Giri di parole <b>${+c.rounds}</b></li><li>Tempo per scrivere <b>${c.wt ? +c.wt + ' s' : 'Senza limite'}</b></li><li>Tempo della chat <b>${mmss(+c.chat)}</b></li><li>Competizione <b>${c.comp ? 'Sì' : 'No'}</b></li></ul>`);
+    sub('i-cfg', adm ? settings(c, Math.max(v.pl.length, MINP), true) : `<ul class="i-sum"><li>Impostori <b>${+c.imp}</b></li><li>Indizio per l'impostore <b>${HN(c.hint)}</b></li><li>Giri di parole <b>${+c.rounds}</b></li><li>Tempo per scrivere <b>${c.wt ? +c.wt + ' s' : 'Senza limite'}</b></li><li>Tempo della chat <b>${mmss(+c.chat)}</b></li><li>Competizione <b>${c.comp ? 'Sì' : 'No'}</b></li></ul>`);
     if(adm) $('i-start').disabled = miss > 0;
   } else if(v.ph === 'read'){
     paint(key, `${spect}<div class="mgp i-mid"><div id="i-card" style="width:100%"></div><p id="i-st"></p></div>${adm ? '<button class="btn dark" type="button" data-a="abort">Annulla la partita</button>' : ''}`);
     if(inG){
       const done = v.ok.includes(me);
-      sub('i-card', `<div class="i-mid">${done ? '<h2>Parola letta ✓</h2><p>Potrai rivederla quando vuoi durante la partita.</p>' : shown === v.gid ? secretCard(sec, v.tot) + '<button class="btn b1" type="button" data-a="ok">Ho letto la mia parola</button>' : '<h2>La tua parola è pronta</h2><p>Non farti vedere dagli altri.</p><button class="btn b1" type="button" data-a="show">Mostra la mia parola</button>'}</div>`);
+      sub('i-card', `<div class="i-mid">${done ? `<h2>${tx('Parola letta', 'Calciatore letto')} ✓</h2><p>Potrai ${tx('rivederla', 'rivederlo')} quando vuoi durante la partita.</p>` : shown === v.gid ? secretCard(sec, v.tot) + `<button class="btn b1" type="button" data-a="ok">${tx('Ho letto la mia parola', 'Ho letto')}</button>` : `<h2>${tx('La tua parola è pronta', 'Il tuo calciatore è pronto')}</h2><p>Non farti vedere dagli altri.</p><button class="btn b1" type="button" data-a="show">${tx('Mostra la mia parola', 'Mostra il mio calciatore')}</button>`}</div>`);
     }
     sub('i-st', status(v, v.ok, on, 'Hanno letto:'));
   } else if(v.ph === 'write'){
-    paint(key, `${spect}${word}<div class="mgp i-mid">${mine ? `<h2>Tocca a te!</h2><p>Scrivi una parola collegata ${sec && sec.i ? 'a quella che pensi abbiano gli altri' : 'alla tua, senza farti capire troppo dall\'impostore'}.</p>
+    paint(key, `${spect}${word}<div class="mgp i-mid">${mine ? `<h2>Tocca a te!</h2><p>Scrivi una parola collegata ${sec && sec.i ? tx('a quella che pensi abbiano gli altri', 'al calciatore che pensi abbiano gli altri') : tx('alla tua', 'al tuo calciatore') + ', senza farti capire troppo dall\'impostore'}.</p>
         <form data-f="w" class="i-form"><input id="i-in" maxlength="30" autocomplete="off" aria-label="La tua parola" placeholder="La tua parola"><button class="btn b1">Invia</button></form><p class="err" id="i-err" role="alert"></p>` : '<h2 id="i-turn"></h2>'}${time}</div>
       <div class="mgp"><h2>Parole</h2><p id="i-rd"></p><div id="i-words" style="width:100%"></div></div>${adm && !mine ? '<button class="btn dark" type="button" data-a="skip">Salta questo turno</button>' : ''}`);
     sub('i-turn', `Tocca a ${esc(nm(turn))}`);
@@ -458,13 +503,13 @@ function net(){
   } else if(v.ph === 'guess'){
     const m = v.out === me;
     paint(key, `${spect}<div class="mgp i-mid"><p>Avete scoperto un impostore:</p><div class="i-big bad">${esc(nm(v.out))}</div>${time}
-      ${m ? '<h2>Ultima possibilità!</h2><p>Indovina la parola degli altri e vinci lo stesso. Hai un solo tentativo.</p><form data-f="g" class="i-form"><input id="i-in" maxlength="40" autocomplete="off" aria-label="La parola segreta" placeholder="La parola segreta"><button class="btn b1">Rispondi</button></form><p class="err" id="i-err" role="alert"></p>' : '<p>Ora prova a indovinare la vostra parola. Se sbaglia, vincono gli innocenti.</p>'}</div>
+      ${m ? `<h2>Ultima possibilità!</h2><p>Indovina ${tx('la parola', 'il calciatore')} degli altri e vinci lo stesso. Hai un solo tentativo.</p><form data-f="g" class="i-form"><input id="i-in" maxlength="40" autocomplete="off" aria-label="${tx('La parola segreta', 'Il calciatore segreto')}" placeholder="${tx('La parola segreta', 'Basta il cognome')}"><button class="btn b1">Rispondi</button></form><p class="err" id="i-err" role="alert"></p>` : `<p>Ora prova a indovinare ${tx('la vostra parola', 'il vostro calciatore')}. Se sbaglia, vincono gli innocenti.</p>`}</div>
       <div class="mgp"><h2>Parole</h2><div id="i-words" style="width:100%"></div></div>`);
   } else if(v.ph === 'end' && v.res){
     const r = v.res, many = r.imps.length > 1;
-    const why = { wrong: `Avete votato ${esc(nm(v.out))}, che era innocente.`, tie: 'Il voto non ha indicato un colpevole.', yes: `${esc(nm(v.out))} ha indovinato la parola con “${esc(r.guess)}”.`, no: r.guess ? `${esc(nm(v.out))} ha risposto “${esc(r.guess)}”: sbagliato.` : `${esc(nm(v.out))} non ha risposto in tempo.`, quit: 'Non ci sono più impostori in gioco.', few: 'Siete rimasti in meno di 3.' }[r.why] || '';
+    const why = { wrong: `Avete votato ${esc(nm(v.out))}, che era innocente.`, tie: 'Il voto non ha indicato un colpevole.', yes: `${esc(nm(v.out))} ha indovinato ${tx('la parola', 'il calciatore')} con “${esc(r.guess)}”.`, no: r.guess ? `${esc(nm(v.out))} ha risposto “${esc(r.guess)}”: sbagliato.` : `${esc(nm(v.out))} non ha risposto in tempo.`, quit: 'Non ci sono più impostori in gioco.', few: 'Siete rimasti in meno di 3.' }[r.why] || '';
     paint(key, `<div class="mgp i-mid"><h2>${r.win === 'crew' ? 'Vincono gli innocenti!' : r.win === 'imp' ? (many ? 'Vincono gli impostori!' : 'Vince l\'impostore!') : 'Partita annullata'}</h2><p>${why}</p>
-        <p>${many ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${list(r.imps)}</div><p>La parola era <b>${esc(r.w)}</b></p></div>
+        <p>${many ? 'Gli impostori erano' : 'L\'impostore era'}</p><div class="i-big bad">${list(r.imps)}</div><p>${tx('La parola', 'Il calciatore')} era <b>${esc(r.w)}</b></p></div>
       ${Object.keys(r.votes).length ? `<div class="mgp"><h2>Voti</h2><ul class="plist">${Object.entries(r.votes).map(([a, b]) => `<li><span>${you(a)}</span><span class="r">ha votato ${esc(nm(b))}</span></li>`).join('')}</ul></div>` : ''}
       ${v.cfg.comp ? `<div class="mgp">${board(v.ord.map(p => [nm(p), v.sc[p] || 0]))}</div>` : ''}
       <div class="mgp"><h2>Parole</h2><div id="i-words" style="width:100%"></div></div>
@@ -473,10 +518,10 @@ function net(){
     sub('i-st', `Nella stanza: ${v.pl.length} ${v.pl.length === 1 ? 'persona' : 'persone'}`);
   }
   if(v.ph !== 'lobby' && v.ph !== 'read') sub('i-words', wordsTable(v));
-  sub('i-peek', peek ? `<div class="mgp i-mid">${secretCard(sec, v.tot)}<button class="btn dark" type="button" data-a="peek">Nascondi</button></div>` : '<button class="btn dark" type="button" data-a="peek">Rivedi la mia parola</button>');
+  sub('i-peek', peek ? `<div class="mgp i-mid">${secretCard(sec, v.tot)}<button class="btn dark" type="button" data-a="peek">Nascondi</button></div>` : `<button class="btn dark" type="button" data-a="peek">${tx('Rivedi la mia parola', 'Rivedi il mio calciatore')}</button>`);
   sub('i-time', v.dl ? mmss(v.dl) : '');
 }
-const linkOf = c => location.origin + location.pathname + '#impostore-' + c.toLowerCase();
+const linkOf = c => location.origin + location.pathname + tx('#impostore-', '#football-') + c.toLowerCase();
 
 // lo schermo resta acceso durante la partita (se il telefono dell'admin si blocca, si fermano tutti)
 let lock = null, lockWait = false, lockT = -1e9;
@@ -535,7 +580,7 @@ root.addEventListener('submit', e => {
     const s = dec(V.sec[me]) || {}, er = wordErr(t, !!s.i, s.w || '', V.words);
     $('i-err').textContent = er; if(er) return;
     act('w', t, V.ti);
-  } else if(k === 'g'){ if(!norm(t)){ $('i-err').textContent = 'Scrivi una parola.'; return; } act('g', t); }
+  } else if(k === 'g'){ if(!norm(t)){ $('i-err').textContent = tx('Scrivi una parola.', 'Scrivi un calciatore.'); return; } act('g', t); }
   else if(t){ act('m', t); i.value = ''; i.focus(); }
   render();
 });
@@ -549,19 +594,27 @@ root.addEventListener('keydown', e => { if(e.key === 'Enter' && e.target.id === 
 
 // ============================== 6. COLLEGAMENTO CON IL SITO ==============================
 let isOpen = false;
+function setGame(fb){
+  FB = fb; paintKey = '';
+  const t = tx('Impostore', 'Impostor Football'), v = $('v-impostore');
+  v.setAttribute('aria-label', t); v.querySelector('.bar h3').textContent = t;
+}
 setInterval(() => { render(); keepAwake(); }, 200);
 setInterval(save, 1000);
 SG.VIEWS.impostore = {
-  open(){
-    isOpen = true; paintKey = ''; errMsg = '';
+  open(g){
+    isOpen = true; errMsg = ''; setGame(!!g && g.id === 'impostor-football');
     try { nick = localStorage.getItem('sg-nick') || nick; } catch(_) {}
     if(!nick) nick = 'Giocatore ' + Math.floor(10 + Math.random()*90);
     nick = nick.slice(0, 16);
-    if(!S){ view = 'home'; const s = get('sg-imp-l', sessionStorage); if(s && s.L && Date.now() - s.t < 3600000){ L = s.L; if(L.ph === 'show') L.ph = 'pass'; view = 'local'; } }
+    if(FB && !FLIST.length) return dead('Calciatori non caricati', 'Controlla la connessione e ricarica la pagina.');
+    if(!S){ view = 'home'; const s = get('sg-imp-l', sessionStorage); if(s && s.L && !!s.fb === FB && Date.now() - s.t < 3600000){ L = s.L; if(L.ph === 'show') L.ph = 'pass'; view = 'local'; } }
     render();
     if(WEB && !S && view === 'home') setTimeout(() => window.SG_probe && window.SG_probe($('i-net')), 300);
   },
   close(){ isOpen = false; netLeave(); L = null; view = 'home'; del('sg-imp-l'); root.innerHTML = ''; paintKey = ''; },
+  // indirizzo dell'altro gioco mentre questo è già aperto: si cambia solo se non c'è niente in corso
+  same(g){ if(!S && !this.busy() && (g.id === 'impostor-football') !== FB){ this.close(); this.open(g); } },
   busy(){
     if(S && V && S.host && (V.ph !== 'lobby' || V.pl.length > 1)) return 'Sei l\'admin della stanza: se esci, si chiude per tutti.';
     if(S && V && V.ph !== 'lobby' && V.ph !== 'end' && V.ord.includes(me)) return 'La partita è in corso: se esci, gli altri continueranno senza di te.';
@@ -571,20 +624,21 @@ SG.VIEWS.impostore = {
 };
 async function resume(){
   const d = get('sg-imp', sessionStorage), h = location.hash;
-  if(!d || !d.code || Date.now() - d.t > 120000 || S || (h !== '#gioco-impostore' && h !== '#impostore-' + d.code.toLowerCase())) return false;
-  SG.openGame('impostore');
+  if(!d || !d.code || Date.now() - d.t > 120000 || S || (!/^#gioco-impostor(e|-football)$/.test(h) && !new RegExp('^#(impostore|football)-' + d.code + '$', 'i').test(h))) return false;
+  SG.openGame(d.fb ? 'impostor-football' : 'impostore');
   if(!d.host){ join(d.code); return true; }
   try { await room.sgHost(d.code, { quiet: true }); } catch(_) { errMsg = 'Non riesco a riaprire la stanza: creane una nuova.'; home(); return true; }
   session(d.code, true); HS = d.hs; HX = d.hx; hostTick(); render(); return true;
 }
-window.SG_ijoin = code => {
-  SG.openGame('impostore');
+window.SG_ijoin = (code, fb) => {
+  SG.openGame(fb ? 'impostor-football' : 'impostore');
   if(!WEB) return;
   const go = n => { if(room){ if(!S) join(code); } else if(n > 0) setTimeout(() => go(n - 1), 300); }; go(20);
 };
-if(location.hash === '#gioco-impostore') SG.VIEWS.impostore.open();
-const m = location.hash.match(/^#impostore-([a-z]+)$/i);
-if(WEB) window.claude.use('room').then(async r => { room = r; if(!(await resume()) && m) window.SG_ijoin(m[1]); }).catch(() => {});
-else if(m) window.SG_ijoin(m[1]);
-if(WEB) window.SG_impTest = () => ({ S, HS, HX, V, me });   // solo per le prove automatiche
+const h0 = location.hash.match(/^#gioco-(impostore|impostor-football)$/);
+if(h0) SG.VIEWS.impostore.open({ id: h0[1] });
+const m = location.hash.match(/^#(impostore|football)-([a-z]+)$/i), mFb = !!m && m[1].toLowerCase() === 'football';
+if(WEB) window.claude.use('room').then(async r => { room = r; if(!(await resume()) && m) window.SG_ijoin(m[2], mFb); }).catch(() => {});
+else if(m) window.SG_ijoin(m[2], mFb);
+if(WEB) window.SG_impTest = () => ({ S, HS, HX, V, me, FB, FLIST, same, wordErr, pick, setGame });   // solo per le prove automatiche
 })();

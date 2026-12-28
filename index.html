@@ -399,8 +399,8 @@ button.btn{cursor:pointer}
   </div>
 </div>
 
-<script src="mqtt.min.js?v=15"></script>
-<script src="net.js?v=15"></script>
+<script src="mqtt.min.js?v=16"></script>
+<script src="net.js?v=16"></script>
 <script>
 // =====================================================================
 // SALA GIOCHI – pagina principale
@@ -409,7 +409,8 @@ button.btn{cursor:pointer}
 //   2. Apertura/chiusura dei giochi e uscita protetta (conferma durante una partita)
 //   3. Navigazione con #indirizzo (home, sezioni, link di invito)
 //   4. MEMORY: partita 1 contro 1 (online o sullo stesso dispositivo)
-// I 6 minigiochi multiplayer e la loro lobby sono nel file mg.js; Impostore è in impostore.js.
+// I 6 minigiochi multiplayer e la loro lobby sono nel file mg.js; Impostore e Impostor Football sono in impostore.js
+// (i calciatori in calciatori.js).
 // Nella versione con link (GitHub) il collegamento tra telefoni è nel file net.js.
 // =====================================================================
 {
@@ -440,7 +441,9 @@ button.btn{cursor:pointer}
     { id:'sushi', mode:'multi', view:'mg', title:'Bacchette', tags:['2-4 giocatori'],
       desc:'Il sushi scorre sul nastro: afferrane più di tutti in 60 secondi.' },
     { id:'impostore', mode:'multi', view:'impostore', local:true, title:'Impostore', tags:['3+ giocatori','Un telefono o online'],
-      desc:'Tutti conoscono la parola segreta, tranne uno. Scoprite chi sta fingendo!' }
+      desc:'Tutti conoscono la parola segreta, tranne uno. Scoprite chi sta fingendo!' },
+    { id:'impostor-football', mode:'multi', view:'impostore', local:true, title:'Impostor Football', tags:['3+ giocatori','Un telefono o online'],
+      desc:'Come Impostore, ma solo calciatori: leggende, Palloni d\'Oro e Serie A.' }
   ];
 
   const MCOL = ['#e63b2e','#ff8a3d','#ffd23f','#c6e03a','#2e9e5b','#1fb5a8','#4fc3f7','#1e6fd9','#3b3bb3','#8a4fff','#d94fd9','#ff6fa8','#8b5a2b','#1b1b2f','#9e9e9e','#ffffff'];
@@ -461,7 +464,7 @@ button.btn{cursor:pointer}
     const g = GAMES.find(x => x.id === id);
     if(!g || !playable(g)) return;
     if(g.view){
-      if(openView === g.view) return;
+      if(openView === g.view){ const v = VIEWS[g.view]; v && v.same && v.same(g); return; }
       openView = g.view;
       document.getElementById('v-' + g.view).classList.add('open');
       VIEWS[g.view] && VIEWS[g.view].open(g);
@@ -522,6 +525,7 @@ button.btn{cursor:pointer}
     if(h.startsWith('stanza-')){ window.SG_join && window.SG_join(h.slice(7)); return; }
     if(h.startsWith('memory-')){ openGame('memory'); window.SG_mjoin && window.SG_mjoin(h.slice(7)); return; }
     if(h.startsWith('impostore-')){ window.SG_ijoin && window.SG_ijoin(h.slice(10)); return; }
+    if(h.startsWith('football-')){ window.SG_ijoin && window.SG_ijoin(h.slice(9), true); return; }
     if(h.startsWith('gioco-')) openGame(h.slice(6));
     else if(player.classList.contains('open') || openView) closeGame();
   }
@@ -852,9 +856,10 @@ button.btn{cursor:pointer}
   window.SG = { GAMES, VIEWS, openGame, closeGame };
 }
 </script>
-<script src="screens.js?v=15"></script>
-<script src="hall.js?v=15"></script>
-<script src="mg.js?v=15"></script>
-<script src="impostore.js?v=15"></script>
+<script src="screens.js?v=16"></script>
+<script src="hall.js?v=16"></script>
+<script src="mg.js?v=16"></script>
+<script src="calciatori.js?v=16"></script>
+<script src="impostore.js?v=16"></script>
 </body>
 </html>

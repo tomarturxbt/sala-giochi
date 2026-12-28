@@ -20,14 +20,14 @@ const LOOK = {
   'topolino-goloso':['#f2a516','#ff4a2e','#d8341f'], 'il-cameriere':['#1f86c4','#ffd23f','#0e4f86'],
   memory:['#d8342a','#ffd23f','#7d1420'], racers:['#22964f','#fff3d6','#e63b2e'], pong:['#3a35b8','#5fe0ff','#1a1454'],
   timer:['#ff7a1f','#fff0b8','#a8281a'], lights:['#3a3a4c','#ff3b2e','#16131f'], pigs:['#ff7ba2','#aef0ff','#1d8fd1'],
-  sushi:['#c23a26','#ffe2b0','#2b2a40'], impostore:['#12998c','#ff5a4a','#0a4f55']
+  sushi:['#c23a26','#ffe2b0','#2b2a40'], impostore:['#12998c','#ff5a4a','#0a4f55'], 'impostor-football':['#1fa84f','#ffffff','#0b5a34']
 };
 const look = g => LOOK[g.id] || ['#d8342a','#ffd23f','#7d1420'];
 
 // ============================== 1. SCELTA DEL GIOCO ==============================
 const saved = (() => { try { return G.findIndex(g => g.id === localStorage.getItem('sg-last')); } catch(_) { return -1; } })();
 let cur = saved < 0 ? 0 : saved, target = cur, pos = cur, vel = 0, dive = 0, diving = false;
-const thumb = (g, c) => { try { SCR[g.id] && SCR[g.id](c.getContext('2d'), g.id === 'impostore' ? 4.8 : 1.35); } catch(_) {} };
+const thumb = (g, c) => { try { SCR[g.id] && SCR[g.id](c.getContext('2d'), g.id === 'impostore' ? 4.8 : g.id === 'impostor-football' ? 4.6 : 1.35); } catch(_) {} };
 const mkCanvas = (w,h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
 
 const rail = $('rail'), hall = $('hall'), play = $('h-play'), flatC = $('flat').querySelector('canvas');
