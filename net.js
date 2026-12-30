@@ -2,14 +2,17 @@
 // I telefoni NON si collegano direttamente tra loro (molte reti mobili lo bloccano):
 // ognuno parla con un server ripetitore gratuito (MQTT via WebSocket sicuro), che funziona
 // su qualsiasi rete, come una chat. Chi crea la stanza fa da centro (host): raccoglie i
-// tasti di tutti e rimanda a tutti lo stato. Si usano due server diversi per sicurezza.
+// tasti di tutti e rimanda a tutti lo stato. Si usano due server diversi per sicurezza, più uno
+// di riserva sulla porta 443 (quella dei siti normali): serve sulle reti che bloccano le porte 8084 e 8884.
 (() => {
   'use strict';
   window.SG_WEB = true;
-  const VERSION = 16;
+  const VERSION = 17;
   const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const BROKERS = LOCAL ? (window.SG_TEST_BROKERS || ['ws://127.0.0.1:8888/mqtt', 'ws://127.0.0.1:8889/mqtt'])
-    : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+    : ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', 'wss://public.cloud.shiftr.io:443/mqtt'];
+  const MAIN = 2;                      // i primi due si usano sempre, dal terzo in poi sono di riserva
+  const AUTH = url => /shiftr\.io/.test(url) ? { username: 'public', password: 'public' } : {};   // accesso pubblico di shiftr.io, non è un segreto
   const ROOT = 'salagiochi-tx7/v1/';
   const T = (code, k) => ROOT + code + '/' + k;
   const rnd = () => Math.random().toString(36).slice(2, 10);
@@ -46,7 +49,7 @@
   function setConn(c){ if(c === connected) return; connected = c; ch.forEach(h => { try { h(c); } catch(_) {} }); }
   const parse = buf => { try { const s = buf.toString(); return s ? JSON.parse(s) : null; } catch(_) { return null; } };
   const pub = (c, topic, obj, opts) => { if(Date.now() < dropUntil) return; try { if(c && c.connected) c.publish(topic, typeof obj === 'string' ? obj : JSON.stringify(obj), opts || { qos: 0 }); } catch(_) {} };
-  const mk = (url, extra) => window.mqtt.connect(url, Object.assign({ clientId: 'sg_' + myId + '_' + rnd().slice(0, 4) }, OPT, extra || {}));
+  const mk = (url, extra) => window.mqtt.connect(url, Object.assign({ clientId: 'sg_' + myId + '_' + rnd().slice(0, 4) }, OPT, AUTH(url), extra || {}));
 
   function reset(){
     clearInterval(watch); clearInterval(bcast); clearInterval(info); watch = bcast = info = null;
@@ -66,9 +69,9 @@
     return new Promise((resolve, reject) => {
       let done = false;
       const announce = e => pub(e.c, T(c, 'i'), { ts: Date.now(), v: VERSION, id: myId }, { qos: 0, retain: true });
-      BROKERS.forEach(url => {
+      BROKERS.forEach((url, i) => {
         // se l'host sparisce all'improvviso, il server cancella da solo l'annuncio della stanza
-        const e = { url, c: mk(url, { will: { topic: T(c, 'i'), payload: '', qos: 0, retain: true } }) };
+        const e = { url, spare: i >= MAIN, last: 0, sent: 0, c: mk(url, { will: { topic: T(c, 'i'), payload: '', qos: 0, retain: true } }) };
         clients.push(e);
         e.c.on('connect', () => {
           if(role !== 'hub' || code !== c) return;
@@ -90,6 +93,7 @@
           }
           const id = topic.slice(T(c, 'u/').length); if(!id || id === myId) return;
           const d = parse(buf); if(!d || typeof d !== 'object') return;
+          e.last = Date.now();
           if(typeof d.q === 'number' && typeof d.k === 'string'){
             const o = upSeen.get(id);
             if(o && o.k === d.k && d.q <= o.q) return;          // copia arrivata dall'altro server, o più vecchia
@@ -114,7 +118,10 @@
     const changed = dirty; dirty = false; lastB = now;
     members.set(myId, pres);
     const msg = JSON.stringify({ m: Object.fromEntries(members), e: Object.fromEntries(echo), k: hubSess, q: ++snapQ }); echo.clear();
-    clients.forEach(e => pub(e.c, T(code, 's'), msg));
+    clients.forEach(e => {
+      if(e.spare && now - e.last > 5000 && now - e.sent < 1000) return;   // riserva senza nessuno collegato: basta un segnale al secondo
+      e.sent = now; pub(e.c, T(code, 's'), msg);
+    });
     if(changed) rebuild();
   }
   function startHub(){
@@ -135,7 +142,8 @@
     gT0 = Date.now();
     // ci si collega a ENTRAMBI i server insieme: lo stato arriva da quello più veloce in quel momento,
     // e se uno dei due rallenta o cade si continua con l'altro senza interruzioni
-    gcs = BROKERS.map(url => {
+    // il server di riserva si aggiunge solo se dopo 2,5 secondi la stanza non si trova (vedi watch)
+    const open = url => {
       const cl = mk(url);
       cl.on('connect', () => { if(role !== 'guest' || code !== c) return; sigOk = true; if(!found) lastErr = 'peer-unavailable'; cl.subscribe([T(c, 'i'), T(c, 's')]); sendUp(); });
       cl.on('message', (topic, buf) => {
@@ -154,10 +162,13 @@
       cl.on('error', () => { if(!sigOk) lastErr = 'server'; });
       cl.on('offline', () => { if(!sigOk) lastErr = 'server'; });
       return cl;
-    });
+    };
+    gcs = BROKERS.slice(0, MAIN).map(open);
+    let spare = false;
     watch = setInterval(() => {
       if(role !== 'guest') return;
       const now = Date.now();
+      if(!spare && (lastSnap ? now - lastSnap > 4000 : now - gT0 > 2500)){ spare = true; gcs.push(...BROKERS.slice(MAIN).map(open)); }
       pingT = now; up({ p: pres, pt: pingT });   // battito + misura del ritardo
       if(lastSnap && now - lastSnap > 4000){ members = new Map(); rebuild(); setConn(false); }
     }, 1000);

@@ -7,8 +7,10 @@ Multiplayer: Memory, Micro Speed Racers, Space Pong, Stop the Timer, Semaforo, T
 
 Come si collegano i telefoni: chi crea la stanza fa da host. Tutti i telefoni parlano con un server
 ripetitore pubblico e gratuito (MQTT su WebSocket sicuro: broker.emqx.io, con broker.hivemq.com di
-riserva), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
+riserva, e public.cloud.shiftr.io sulla porta 443 per le reti che bloccano le altre porte), quindi funziona su Wi-Fi e dati mobili senza collegamenti diretti tra telefoni.
 I messaggi passano da server pubblici: non inserire dati personali nei nomi.
+
+Versione 17: server di riserva sulla porta 443; link aggiornato di Topolino goloso.
 
 Versione 16: nuovo gioco Impostor Football.
 
